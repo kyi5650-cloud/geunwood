@@ -467,7 +467,7 @@
     var units = C.UNITS.map(function (u) { return '<option' + (u === it.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('');
     return '<tr data-i="' + i + '">' +
       '<td class="center muted">' + (i + 1) + '</td>' +
-      '<td class="c-name"><input data-k="name" list="prodList" value="' + v(it.name) + '" placeholder="품목 검색 또는 직접 입력"></td>' +
+      '<td class="c-name"><input data-k="name" autocomplete="off" value="' + v(it.name) + '" placeholder="품목 검색 또는 직접 입력"></td>' +
       '<td class="c-dim"><input class="n" data-k="t" type="number" step="any" min="0" value="' + v(it.t) + '"></td>' +
       '<td class="c-dim"><input class="n" data-k="w" type="number" step="any" min="0" value="' + v(it.w) + '"></td>' +
       '<td class="c-dim"><input class="n" data-k="l" type="number" step="any" min="0" value="' + v(it.l) + '"></td>' +
@@ -485,17 +485,13 @@
 
   function drawEditor() {
     var isNew = !ed.id;
-    var custOpts = D.customers.map(function (c) { return '<option value="' + esc(c.name) + '">' + esc(c.grade + ' · ' + (c.person || '')) + '</option>'; }).join('');
-    var prodOpts = D.products.filter(function (p) { return p.active !== false; })
-      .map(function (p) { return '<option value="' + esc(productLabel(p)) + '"></option>'; }).join('');
     var cust = findCustomer(ed.customerId);
     view.innerHTML =
       '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">' + (isNew ? '새 견적' : '견적 수정 · ' + esc(ed.no)) + '</h1><span class="spacer"></span>' +
       (isNew ? '' : '<a class="btn" href="#preview-' + ed.id + '">견적서 보기</a>') +
       '<a class="btn" href="#quotes">목록</a></div>' +
-      '<datalist id="custList">' + custOpts + '</datalist><datalist id="prodList">' + prodOpts + '</datalist>' +
       '<div class="card"><div class="row">' +
-      '<label class="f grow">거래처 (검색 또는 직접 입력)<input id="eCust" list="custList" value="' + v(ed.customerName) + '" placeholder="거래처 상호"></label>' +
+      '<label class="f grow">거래처 (검색 또는 직접 입력)<input id="eCust" autocomplete="off" value="' + v(ed.customerName) + '" placeholder="거래처 상호"></label>' +
       '<label class="f">담당자<input id="ePerson" value="' + v(ed.customerPerson) + '"></label>' +
       '<label class="f">연락처<input id="ePhone" value="' + v(ed.customerPhone) + '"></label>' +
       '<label class="f">작성일<input type="date" id="eDate" value="' + v(ed.date) + '"></label>' +
@@ -510,7 +506,7 @@
       '<div class="row" style="margin-bottom:16px">' +
       '<button class="btn" id="addRow">+ 행 추가</button>' +
       '<button class="btn" id="applyDisc">거래처 할인율 전체 적용</button>' +
-      '<span class="small muted">팁: 품목 칸에 코드나 이름 일부를 입력하면 단가표에서 고를 수 있습니다. Enter 키로 다음 칸으로 이동합니다.</span>' +
+      '<span class="small muted">팁: 품목 칸을 누르면 단가표 목록이 나옵니다. 이름·코드·수종 일부(예: 합판, P009)를 입력해 좁히고, 눌러서 고르거나 ↑↓ 후 Enter. Enter 키로 다음 칸으로 이동합니다.</span>' +
       '</div>' +
       '<div class="row" style="align-items:flex-start">' +
       '<div class="card grow">' +
@@ -577,6 +573,89 @@
 
   function markDirty() { editorDirty = true; }
 
+
+  /* ---------- 검색 목록 (품목·거래처) — 브라우저 기본 목록 대신 직접 그림 ---------- */
+  var ac = { box: null, input: null, items: [], idx: -1, onPick: null };
+  function acBox() {
+    if (!ac.box) {
+      ac.box = document.createElement('div');
+      ac.box.className = 'ac-box';
+      document.body.appendChild(ac.box);
+      ac.box.addEventListener('mousedown', function (e) {
+        var el = e.target.closest('[data-ac]');
+        e.preventDefault();
+        if (el) acPick(Number(el.dataset.ac));
+      });
+    }
+    return ac.box;
+  }
+  function acOpen(input, items, render, onPick, emptyText) {
+    var box = acBox();
+    ac.input = input; ac.items = items; ac.onPick = onPick; ac.idx = items.length ? 0 : -1;
+    box.innerHTML = items.length
+      ? items.map(function (it, i) { return '<div class="ac-item' + (i === 0 ? ' on' : '') + '" data-ac="' + i + '">' + render(it) + '</div>'; }).join('')
+      : '<div class="ac-empty">' + esc(emptyText || '찾는 항목이 없습니다.') + '</div>';
+    var r = input.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.minWidth = Math.max(r.width, 300) + 'px';
+    var left = r.left, bw = box.offsetWidth;
+    if (left + bw > window.innerWidth - 8) left = Math.max(8, window.innerWidth - 8 - bw);
+    box.style.left = (left + window.scrollX) + 'px';
+    box.style.top = (r.bottom + window.scrollY + 3) + 'px';
+    box.scrollTop = 0;
+  }
+  function acClose() { if (ac.box) ac.box.style.display = 'none'; ac.input = null; ac.idx = -1; }
+  function acIsOpen(input) { return !!ac.box && ac.box.style.display === 'block' && ac.input === input; }
+  function acMove(d) {
+    if (!ac.items.length) return;
+    ac.idx = (ac.idx + d + ac.items.length) % ac.items.length;
+    $all('.ac-item', ac.box).forEach(function (el, i) {
+      el.classList.toggle('on', i === ac.idx);
+      if (i === ac.idx) el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function acPick(i) { var it = ac.items[i], fn = ac.onPick; acClose(); if (it && fn) fn(it); }
+  /* 목록이 열려 있을 때 ↑↓ Enter Esc 처리 — 처리했으면 true */
+  function acKey(e) {
+    if (!acIsOpen(e.target)) return false;
+    if (e.key === 'ArrowDown') { e.preventDefault(); acMove(1); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); acMove(-1); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); acClose(); return true; }
+    if (e.key === 'Enter' && !e.isComposing && ac.idx >= 0) { e.preventDefault(); acPick(ac.idx); return true; }
+    return false;
+  }
+  document.addEventListener('mousedown', function (e) {
+    if (ac.box && ac.box.style.display === 'block' && !ac.box.contains(e.target) && e.target !== ac.input) acClose();
+  });
+  document.addEventListener('focusin', function (e) { if (ac.input && e.target !== ac.input) acClose(); });
+  window.addEventListener('hashchange', acClose);
+  window.addEventListener('resize', acClose);
+
+  function norm(t) { return String(t || '').toLowerCase().replace(/×/g, 'x').replace(/\s+/g, ' '); }
+  function searchProducts(q) {
+    var words = norm(q).split(' ').filter(Boolean);
+    return D.products.filter(function (p) {
+      if (p.active === false) return false;
+      var hay = norm([p.code, p.name, p.species, p.type, spec(p), p.unit].join(' '));
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    }).slice(0, 60);
+  }
+  function searchCustomers(q) {
+    var words = norm(q).split(' ').filter(Boolean);
+    return D.customers.filter(function (c) {
+      var hay = norm([c.code, c.name, c.person, c.phone, c.grade].join(' '));
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    }).slice(0, 60);
+  }
+  function prodItemHtml(p) {
+    var sp = spec(p);
+    return '<b>' + esc(p.name) + '</b><span class="ac-sub">' + esc(p.code + (sp ? ' · ' + sp : '') + ' · ' + p.unit) + '</span>' +
+      '<span class="ac-price">' + C.fmt(p.price) + '원/' + esc(p.unit) + '</span>';
+  }
+  function custItemHtml(c) {
+    return '<b>' + esc(c.name) + '</b><span class="ac-sub">' + esc([c.grade, c.person, c.phone].filter(Boolean).join(' · ')) + '</span>';
+  }
+
   function bindEditor() {
     var tbody = $('#eRows');
 
@@ -588,9 +667,20 @@
       if (k === 'name') {
         var p = matchProduct(e.target.value);
         if (p) { fillFromProduct(i, p); }
+        else openProdList(e.target);
       }
       markDirty();
       refreshCalc();
+    });
+    function openProdList(input) {
+      var i = Number(input.closest('tr').dataset.i);
+      acOpen(input, searchProducts(input.value), prodItemHtml, function (p) {
+        fillFromProduct(i, p); markDirty(); refreshCalc();
+      }, '단가표에 없는 품목입니다. 그대로 입력해도 됩니다.');
+    }
+    tbody.addEventListener('focusin', function (e) { if (e.target.dataset.k === 'name') openProdList(e.target); });
+    tbody.addEventListener('mousedown', function (e) {
+      if (e.target.dataset.k === 'name' && document.activeElement === e.target && !acIsOpen(e.target)) openProdList(e.target);
     });
     tbody.addEventListener('change', function (e) {
       if (e.target.dataset.k === 'unit') { ed.items[Number(e.target.closest('tr').dataset.i)].unit = e.target.value; refreshCalc(); }
@@ -603,6 +693,7 @@
       redrawRows(); markDirty();
     });
     tbody.addEventListener('keydown', function (e) {
+      if (acKey(e)) return;
       if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
       var fields = $all('input, select', tbody).filter(function (el) { return el.offsetParent !== null; });
@@ -637,7 +728,19 @@
       }
       $('#custInfo').innerHTML = custInfo(c);
       markDirty();
+      if (!c) openCustList();
     });
+    function openCustList() {
+      var el = $('#eCust');
+      acOpen(el, searchCustomers(el.value), custItemHtml, function (c) {
+        el.value = c.name;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        acClose();
+      }, '등록되지 않은 거래처입니다. 그대로 입력하면 소매가로 견적합니다.');
+    }
+    $('#eCust').addEventListener('focus', openCustList);
+    $('#eCust').addEventListener('mousedown', function () { if (document.activeElement === this && !acIsOpen(this)) openCustList(); });
+    $('#eCust').addEventListener('keydown', function (e) { acKey(e); });
     [['ePerson', 'customerPerson'], ['ePhone', 'customerPhone'], ['eDate', 'date'], ['eValid', 'validUntil'], ['eStatus', 'status'],
       ['eDelivery', 'delivery'], ['eCutting', 'cutting'], ['eEtcLabel', 'etcLabel'], ['eEtc', 'etcAmount'], ['eVat', 'vatMode'],
       ['eNotes', 'notes'], ['eMemo', 'memo']].forEach(function (pair) {

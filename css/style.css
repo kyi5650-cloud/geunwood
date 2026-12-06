@@ -269,3 +269,13 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .paper.doc-paper { padding: 0; }
 .paper.doc-paper img { display: block; width: 100%; height: auto; }
 @media print { .doc-warn, .doc-tabs, .doc-opt { display: none !important; } }
+
+/* 품목·거래처 검색 목록 */
+.ac-box { position: absolute; z-index: 1000; display: none; background: #fff; border: 1px solid #d9cfc2; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(40, 25, 10, .18); max-height: 320px; overflow: auto; padding: 4px; max-width: calc(100vw - 16px); }
+.ac-item { padding: 8px 10px; border-radius: 7px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 15px; }
+.ac-item.on, .ac-item:hover { background: #f6ead6; }
+.ac-sub { color: #8a7a68; font-size: 13px; }
+.ac-price { margin-left: auto; color: #5a4632; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ac-empty { padding: 8px 10px; color: #8a7a68; font-size: 13px; }
+@media print { .ac-box { display: none !important; } }
