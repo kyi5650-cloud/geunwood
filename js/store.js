@@ -34,6 +34,7 @@
       stamp: '',
       jaeMode: 'multiply',   /* multiply: 길이(m)×너비(m)×두께(m)×곱하는 값 / divide: 두께(mm)×폭(mm)×길이(m)÷나누는 값 */
       jaeFactor: 300,
+      jaePrice: 0,           /* 재당 기본 단가(원) — 관리자가 설정 */
       divisor: 3240,
       roundUnit: 10,
       roundMode: 'floor',

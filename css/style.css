@@ -373,3 +373,11 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 /* 재수 공식 설정 */
 .jae-box { background: var(--wood-tint); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
 .jae-box select { max-width: 100%; }
+
+/* 단가 계산기 */
+.jae-calc { background: #fff; border: 1px solid #e6d6bf; border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.jae-calc label.f { flex: 1 1 90px; }
+.jae-calc input { width: 100%; }
+.jae-result { margin-top: 8px; font-size: 14px; line-height: 1.7; }
+.jae-price { font-size: 16px; color: var(--wood-dark); }
+.jae-price b { font-size: 18px; }

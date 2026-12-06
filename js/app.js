@@ -549,6 +549,9 @@
     refreshCalc();
   }
 
+  /* 소수는 필요한 만큼만 보여 줌 (3.6, 0.1, 10.8) */
+  function fmtN(n) { return Number(C.round(C.num(n), 4)).toLocaleString('ko-KR', { maximumFractionDigits: 4 }); }
+
   function deviceName(ua) {
     var os = /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? '윈도우 PC' : /Mac OS/.test(ua) ? '맥' : '기기';
     var br = /KAKAOTALK/i.test(ua) ? '카카오톡' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Claude\//.test(ua) ? 'Claude 앱' : /Edg\//.test(ua) ? '엣지' : /CriOS|Chrome\//.test(ua) ? '크롬' : /Safari\//.test(ua) ? '사파리' : '';
@@ -1624,6 +1627,11 @@
       '<label class="f">매입가 (단위당 원)<input name="cost" type="number" step="any" min="0" value="' + v(x.cost) + '"></label>' +
       '<label class="f">판매가 (단위당 원)<input name="price" type="number" step="any" min="0" required value="' + v(x.price) + '"></label>' +
       '</div>' +
+      '<div class="jae-calc" style="margin-top:12px"><b>재당 단가로 판매가 계산</b>' +
+      '<div class="row" style="margin-top:6px;align-items:flex-end">' +
+      '<label class="f">재당 단가(원)<input id="pdJaePrice" type="number" step="any" min="0" value="' + v(D.settings.jaePrice || '') + '" placeholder="원하는 단가"></label>' +
+      '<button class="btn" type="button" id="pdApply">판매가에 넣기</button></div>' +
+      '<div class="small" id="pdJaeOut" style="margin-top:6px"></div></div>' +
       '<label class="small" style="display:flex;gap:6px;align-items:center;margin-top:12px"><input type="checkbox" name="active"' + (x.active !== false ? ' checked' : '') + '>견적에서 사용</label>' +
       (hist.length ? '<p class="small muted" style="margin-bottom:0">최근 단가 변경: ' + hist.map(function (h) {
         return h.date + ' ' + (h.field === 'price' ? '판매가' : '매입가') + ' ' + C.fmt(h.before) + '→' + C.fmt(h.after);
@@ -1648,6 +1656,23 @@
         S.save(); toast('저장했습니다'); done();
       },
       function (form, dlg) {
+        var pdCalc = function () {
+          var opt = S.calcOpt(), per = C.jaePerPiece(form.t.value, form.w.value, form.l.value, opt.divisor), P = C.num($('#pdJaePrice', form).value);
+          var unit = form.unit.value, out = $('#pdJaeOut', form);
+          if (!per) { out.innerHTML = '<span class="muted">두께·폭·길이를 넣으면 1개 재수가 계산됩니다.</span>'; return null; }
+          var price = unit === '재' ? P : unit === 'm³' ? null : C.round(per * P, 0);
+          out.innerHTML = '1개 = <b>' + fmtN(C.round(per, 4)) + '재</b>' + (P ? (unit === '재' ? ' · 판매 단위가 "재"라 판매가 = 재당 단가 <b>' + C.fmt(P) + '원</b>'
+            : unit === 'm³' ? ' · m³ 단위는 직접 입력하세요' : ' × ' + C.fmt(P) + '원 = 1' + esc(unit) + '당 <b>' + C.fmt(price) + '원</b>') : '');
+          return P ? price : null;
+        };
+        ['t', 'w', 'l', 'unit'].forEach(function (n) { form[n].addEventListener('input', pdCalc); form[n].addEventListener('change', pdCalc); });
+        $('#pdJaePrice', form).addEventListener('input', pdCalc);
+        $('#pdApply', form).addEventListener('click', function () {
+          var price = pdCalc();
+          if (price == null) { uiAlert('두께·폭·길이와 재당 단가를 먼저 넣어 주세요.'); return; }
+          form.price.value = price; toast('판매가에 ' + C.fmt(price) + '원을 넣었습니다. [저장]을 눌러야 반영됩니다.');
+        });
+        pdCalc();
         var del = $('[data-del]', form);
         if (del) del.addEventListener('click', function (e) {
           e.preventDefault();
@@ -1885,7 +1910,17 @@
       '</select></label>' +
       '<label class="f" id="jaeFactorF">곱하는 값<input name="jaeFactor" type="number" step="any" min="0.0001" value="' + v(s.jaeFactor) + '"></label>' +
       '<label class="f" id="jaeDivF">나누는 값<input name="divisor" type="number" step="any" min="1" value="' + v(s.divisor) + '"></label>' +
-      '</div><p class="small" id="jaeExample" style="margin:8px 0 0"></p></div>' +
+      '</div><p class="small" id="jaeExample" style="margin:8px 0 0"></p>' +
+      '<div class="jae-calc"><b>단가 계산기</b>' +
+      '<div class="row" style="margin-top:8px">' +
+      '<label class="f">길이(mm)<input id="jcL" type="number" step="any" min="0" value="3600"></label>' +
+      '<label class="f">너비(mm)<input id="jcW" type="number" step="any" min="0" value="100"></label>' +
+      '<label class="f">두께(mm)<input id="jcT" type="number" step="any" min="0" value="100"></label>' +
+      '<label class="f">수량(개)<input id="jcQ" type="number" step="any" min="0" value="1"></label>' +
+      '<label class="f">재당 단가(원)<input name="jaePrice" type="number" step="any" min="0" value="' + v(s.jaePrice || '') + '" placeholder="원하는 단가 입력"></label>' +
+      '</div><div class="jae-result" id="jcOut"></div>' +
+      '<p class="small muted" style="margin:6px 0 0">재당 단가는 저장되어, 품목 추가·수정 창에서 [재당 단가로 판매가 계산]에 기본값으로 쓰입니다.</p></div>' +
+      '</div>' +
       '<div class="row">' +
       '<label class="f">금액 끝자리 단위<select name="roundUnit">' + [1, 10, 100, 1000].map(function (u) {
         return '<option value="' + u + '"' + (Number(s.roundUnit) === u ? ' selected' : '') + '>' + C.fmt(u) + '원</option>';
@@ -1949,14 +1984,24 @@
       $('#jaeDivF').style.display = mul ? 'none' : '';
       var fac = C.num(f.jaeFactor.value) || 300, div = C.num(f.divisor.value) || 3240;
       var jae = mul ? 0.038 * 0.089 * 3.6 * fac : 38 * 89 * 3.6 / div;
+      var L = C.num($('#jcL').value), W = C.num($('#jcW').value), T = C.num($('#jcT').value), Q = C.num($('#jcQ').value), P = C.num(f.jaePrice.value);
+      var per = mul ? (L / 1000) * (W / 1000) * (T / 1000) * fac : T * W * (L / 1000) / div;
+      var tot = C.round(per * Q, 2);
+      $('#jcOut').innerHTML = (mul
+          ? fmtN(L / 1000) + ' × ' + fmtN(W / 1000) + ' × ' + fmtN(T / 1000) + ' × ' + fmtN(fac)
+          : fmtN(T) + ' × ' + fmtN(W) + ' × ' + fmtN(L / 1000) + ' ÷ ' + fmtN(div)) +
+        ' = <b>' + fmtN(C.round(per, 4)) + '재</b>' + (Q !== 1 ? ' × ' + fmtN(Q) + '개 = <b>' + fmtN(tot) + '재</b>' : '') +
+        (P ? '<div class="jae-price">' + fmtN(tot) + '재 × ' + C.fmt(P) + '원 = <b>' + C.fmt(tot * P) + '원</b>' +
+          (Q > 1 ? ' <span class="muted">(1개 ' + C.fmt(per * P) + '원)</span>' : '') + '</div>' : '<div class="muted">재당 단가를 입력하면 금액이 계산됩니다.</div>');
       $('#jaeExample').innerHTML = '예) 구조목 두께 38mm · 너비 89mm · 길이 3.6m 1개 = ' +
         (mul ? '3.6 × 0.089 × 0.038 × ' + String(fac) : '38 × 89 × 3.6 ÷ ' + String(div)) +
         ' = <b>' + C.fmt(jae, 2) + '재</b>';
     }
-    ['jaeMode', 'jaeFactor', 'divisor'].forEach(function (n) {
+    ['jaeMode', 'jaeFactor', 'divisor', 'jaePrice'].forEach(function (n) {
       $('#sForm')[n].addEventListener('input', jaePreview);
       $('#sForm')[n].addEventListener('change', jaePreview);
     });
+    ['#jcL', '#jcW', '#jcT', '#jcQ'].forEach(function (id) { $(id).addEventListener('input', jaePreview); });
     jaePreview();
     $('#sForm').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1965,6 +2010,7 @@
       s.divisor = C.num(f.divisor.value) || 3240;
       s.jaeMode = f.jaeMode.value === 'divide' ? 'divide' : 'multiply';
       s.jaeFactor = C.num(f.jaeFactor.value) || 300;
+      s.jaePrice = C.num(f.jaePrice.value);
       s.roundUnit = Number(f.roundUnit.value);
       s.validDays = Number(f.validDays.value) || 7;
       grades.forEach(function (g) { s.grades[g] = C.num(f['grade_' + g].value); });
