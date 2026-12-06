@@ -369,3 +369,7 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .install-bar img { width: 40px; height: 40px; border-radius: 10px; flex: none; }
 .install-bar span { flex: 1; }
 .install-bar .btn.link { font-size: 16px; color: var(--quiet); }
+
+/* 재수 공식 설정 */
+.jae-box { background: var(--wood-tint); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+.jae-box select { max-width: 100%; }

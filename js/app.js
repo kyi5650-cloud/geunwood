@@ -1876,8 +1876,17 @@
       '<div class="row" style="margin-top:14px">' +
       imgField('logo', '로고', s.logo) + imgField('stamp', '직인(도장)', s.stamp) +
       '</div></div>' +
-      '<div class="card"><h2 style="margin-top:0">계산 규칙</h2><div class="row">' +
-      '<label class="f">재수 나누기 값<input name="divisor" type="number" step="any" min="1" value="' + v(s.divisor) + '"></label>' +
+      '<div class="card"><h2 style="margin-top:0">계산 규칙</h2>' +
+      '<div class="jae-box"><b>재수 공식</b>' +
+      '<div class="row" style="margin-top:8px">' +
+      '<label class="f">계산 방식<select name="jaeMode">' +
+      '<option value="multiply"' + (s.jaeMode !== 'divide' ? ' selected' : '') + '>길이(m) × 너비(m) × 두께(m) × 곱하는 값</option>' +
+      '<option value="divide"' + (s.jaeMode === 'divide' ? ' selected' : '') + '>두께(mm) × 폭(mm) × 길이(m) ÷ 나누는 값</option>' +
+      '</select></label>' +
+      '<label class="f" id="jaeFactorF">곱하는 값<input name="jaeFactor" type="number" step="any" min="0.0001" value="' + v(s.jaeFactor) + '"></label>' +
+      '<label class="f" id="jaeDivF">나누는 값<input name="divisor" type="number" step="any" min="1" value="' + v(s.divisor) + '"></label>' +
+      '</div><p class="small" id="jaeExample" style="margin:8px 0 0"></p></div>' +
+      '<div class="row">' +
       '<label class="f">금액 끝자리 단위<select name="roundUnit">' + [1, 10, 100, 1000].map(function (u) {
         return '<option value="' + u + '"' + (Number(s.roundUnit) === u ? ' selected' : '') + '>' + C.fmt(u) + '원</option>';
       }).join('') + '</select></label>' +
@@ -1888,7 +1897,7 @@
         return '<option value="' + o[0] + '"' + (s.vatMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label>' +
       '<label class="f">견적 유효기간(일)<input name="validDays" type="number" min="1" value="' + v(s.validDays) + '"></label>' +
-      '</div><p class="small muted">재수 = 두께(mm) × 폭(mm) × 길이(m) ÷ ' + C.fmt(s.divisor) + ' × 수량. 금액은 줄마다 위 끝자리 규칙으로 정리됩니다.</p>' +
+      '</div><p class="small muted">금액 = 재수 × 수량 × 단가(품목·단가에서 관리자가 설정). 금액은 줄마다 위 끝자리 규칙으로 정리됩니다.</p>' +
       '<h2>거래처 등급별 기본 할인율</h2><div class="row">' + grades.map(function (g) {
         return '<label class="f">' + esc(g) + ' (%)<input name="grade_' + esc(g) + '" type="number" step="any" min="0" max="100" value="' + v(s.grades[g]) + '"></label>';
       }).join('') + '</div>' +
@@ -1934,11 +1943,28 @@
       $('#clr_' + k).addEventListener('click', function () { pending[k] = ''; $('#prev_' + k).innerHTML = '<span class="small muted">없음</span>'; });
     });
 
+    function jaePreview() {
+      var f = $('#sForm'), mul = f.jaeMode.value !== 'divide';
+      $('#jaeFactorF').style.display = mul ? '' : 'none';
+      $('#jaeDivF').style.display = mul ? 'none' : '';
+      var fac = C.num(f.jaeFactor.value) || 300, div = C.num(f.divisor.value) || 3240;
+      var jae = mul ? 0.038 * 0.089 * 3.6 * fac : 38 * 89 * 3.6 / div;
+      $('#jaeExample').innerHTML = '예) 구조목 두께 38mm · 너비 89mm · 길이 3.6m 1개 = ' +
+        (mul ? '3.6 × 0.089 × 0.038 × ' + String(fac) : '38 × 89 × 3.6 ÷ ' + String(div)) +
+        ' = <b>' + C.fmt(jae, 2) + '재</b>';
+    }
+    ['jaeMode', 'jaeFactor', 'divisor'].forEach(function (n) {
+      $('#sForm')[n].addEventListener('input', jaePreview);
+      $('#sForm')[n].addEventListener('change', jaePreview);
+    });
+    jaePreview();
     $('#sForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var f = e.target;
       ['companyName', 'ceo', 'bizNo', 'address', 'phone', 'fax', 'bizType', 'bizItem', 'bank', 'notes', 'adminPin', 'roundMode', 'vatMode'].forEach(function (k) { s[k] = f[k].value; });
       s.divisor = C.num(f.divisor.value) || 3240;
+      s.jaeMode = f.jaeMode.value === 'divide' ? 'divide' : 'multiply';
+      s.jaeFactor = C.num(f.jaeFactor.value) || 300;
       s.roundUnit = Number(f.roundUnit.value);
       s.validDays = Number(f.validDays.value) || 7;
       grades.forEach(function (g) { s.grades[g] = C.num(f['grade_' + g].value); });

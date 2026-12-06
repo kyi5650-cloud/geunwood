@@ -32,6 +32,8 @@
       bank: '○○은행 000-000-000000 (예금주: 근우드)',
       logo: '',
       stamp: '',
+      jaeMode: 'multiply',   /* multiply: 길이(m)×너비(m)×두께(m)×곱하는 값 / divide: 두께(mm)×폭(mm)×길이(m)÷나누는 값 */
+      jaeFactor: 300,
       divisor: 3240,
       roundUnit: 10,
       roundMode: 'floor',
@@ -436,7 +438,9 @@
 
   S.calcOpt = function () {
     var s = S.load().settings;
-    return { divisor: s.divisor, roundUnit: s.roundUnit, roundMode: s.roundMode };
+    /* 곱하기 방식은 mm 단위 계산에 맞춰 나누는 값으로 바꿔 씀: m×m×m×F = mm×mm×m ÷ (1,000,000 ÷ F) */
+    var div = s.jaeMode === 'multiply' ? 1000000 / (Number(s.jaeFactor) || 300) : s.divisor;
+    return { divisor: div, roundUnit: s.roundUnit, roundMode: s.roundMode };
   };
 
   S.customerDiscount = function (c) {
