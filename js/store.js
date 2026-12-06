@@ -81,7 +81,7 @@
   var synced = {};          /* 온라인에 마지막으로 저장된 문서들: 경로 → JSON */
   var queue = Promise.resolve();
   var pending = 0;
-  var listeners = { change: [], status: [], error: [], login: [] };
+  var listeners = { change: [], status: [], error: [], login: [], needShop: [] };
   S.on = function (ev, fn) { listeners[ev].push(fn); };
   function emit(ev, arg) { listeners[ev].forEach(function (fn) { try { fn(arg); } catch (e) { /* 무시 */ } }); }
 
@@ -246,42 +246,110 @@
       document.head.appendChild(el);
     });
   }
+  /* 가게 연결: 가게 번호(s)와 비밀 열쇠(k). 연결 링크(#join=s.k)를 한 번 열면 이 기기에 기억됨 */
+  var SHOP_KEY = 'wq.shop';
+  var shop = null, fs = null, shopResolve = null;
+  function randStr(n) {
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', out = '';
+    var a = new Uint32Array(n); crypto.getRandomValues(a);
+    for (var i = 0; i < n; i++) out += chars[a[i] % chars.length];
+    return out;
+  }
+  function readShop() {
+    try { var v = JSON.parse(localStorage.getItem(SHOP_KEY) || 'null'); return v && v.s && v.k ? v : null; } catch (e) { return null; }
+  }
+  function writeShop(v) { try { localStorage.setItem(SHOP_KEY, JSON.stringify(v)); } catch (e) { /* 무시 */ } }
+  function takeJoinLink() {
+    var m = (location.hash || '').match(/^#join=([A-Za-z0-9]{8,})\.([A-Za-z0-9]{24,})$/);
+    if (!m) return;
+    writeShop({ s: m[1], k: m[2] });
+    history.replaceState(null, '', location.pathname + location.search + '#home');
+  }
+  function ensureMember(v) {
+    var ref = fs.doc('shops/' + v.s + '/members/' + fbUser.uid);
+    return ref.get().then(function (snap) {
+      if (snap.exists) return;
+      return ref.set({ key: v.k, joinedAt: new Date().toISOString(), device: (navigator.userAgent || '').slice(0, 120) });
+    });
+  }
   function firebaseDb() {
     var base = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
+    takeJoinLink();
     return loadScript(base + 'firebase-app-compat.js').then(function () {
       return Promise.all([loadScript(base + 'firebase-auth-compat.js'), loadScript(base + 'firebase-firestore-compat.js')]);
     }).then(function () {
       if (!firebase.apps.length) firebase.initializeApp(g.FIREBASE_CONFIG);
-      var fs = firebase.firestore();
+      fs = firebase.firestore();
       try { fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}); } catch (e) {}
-      /* 로그인될 때까지 기다림 — 안 되어 있으면 화면에 로그인 버튼 표시 */
-      return new Promise(function (res) {
-        var asked = false;
-        firebase.auth().onAuthStateChanged(function (u) {
-          if (u && !fbUser) { fbUser = u; res(u); }
-          else if (!u && !fbUser && !asked) { asked = true; emit('login'); }
-          else if (!u && fbUser) { location.reload(); }
+      /* 로그인 화면 없이 자동으로 이 기기를 구분 (익명) */
+      return new Promise(function (res, rej) {
+        var off = firebase.auth().onAuthStateChanged(function (u) {
+          off();
+          if (u) return res(u);
+          firebase.auth().signInAnonymously().then(function (c) { res(c.user); }, rej);
         });
-      }).then(function (u) {
-        var root = 'users/' + u.uid + '/';
+      });
+    }).then(function (u) {
+      fbUser = u;
+      return new Promise(function (res) {
+        shopResolve = res;
+        var v = readShop();
+        if (v) res(v); else emit('needShop');
+      });
+    }).then(function (v) {
+      return ensureMember(v).then(function () {
+        shop = v;
+        var root = 'shops/' + v.s + '/';
         return {
           doc: function (path) { return fs.doc(root + path); },
           collection: function (c) { return fs.collection(root + c); }
         };
+      }, function (err) {
+        try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 무시 */ }
+        throw { code: 'badlink', cause: err };
       });
     });
   }
-  S.signIn = function () {
-    var auth = firebase.auth(), provider = new firebase.auth.GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    return auth.signInWithPopup(provider).catch(function (err) {
-      var c = err && err.code;
-      if (c === 'auth/popup-blocked' || c === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(provider);
-      throw err;
+  /* 처음 한 번: 새 가게 만들기 (구글로 쓰던 데이터가 있으면 옮겨 옴) */
+  S.createShop = function () {
+    var v = { s: randStr(16), k: randStr(32) };
+    return fs.doc('shopsecrets/' + v.s).set({ key: v.k, createdAt: new Date().toISOString() }).then(function () {
+      return ensureMember(v);
+    }).then(function () {
+      if (fbUser.isAnonymous) return;
+      var from = 'users/' + fbUser.uid + '/', to = 'shops/' + v.s + '/';
+      var jobs = COLS.map(function (c) {
+        return fs.collection(from + c).get().then(function (snap) {
+          return Promise.all(snap.docs.map(function (d) { return fs.doc(to + c + '/' + d.id).set(d.data()); }));
+        });
+      });
+      jobs.push(fs.doc(from + SETTINGS_PATH).get().then(function (d) { if (d.exists) return fs.doc(to + SETTINGS_PATH).set(d.data()); }));
+      return Promise.all(jobs);
+    }).then(function () {
+      writeShop(v);
+      if (shopResolve) shopResolve(v);
+      return v;
     });
   };
-  S.signOut = function () { return firebase.auth().signOut(); };
-  S.userEmail = function () { return fbUser ? (fbUser.email || '') : ''; };
+  S.shopLink = function () {
+    return shop ? location.origin + location.pathname + '#join=' + shop.s + '.' + shop.k : '';
+  };
+  S.leaveShop = function () {
+    try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 무시 */ }
+    location.hash = '#home';
+    location.reload();
+  };
+  /* 손님용 견적 링크: shared/<토큰> 에 보기 전용 사본 저장 */
+  S.canShare = function () { return S.backend === 'firebase' && !!shop; };
+  S.newShareToken = function () { return randStr(24); };
+  S.shareQuote = function (token, snapshot) {
+    snapshot.shop = shop.s;
+    snapshot.updatedAt = new Date().toISOString();
+    return fs.doc('shared/' + token).set(snapshot);
+  };
+  S.unshareQuote = function (token) { return fs.doc('shared/' + token).delete(); };
+  S.viewLink = function (token) { return location.origin + location.pathname.replace(/[^/]*$/, '') + 'view.html?k=' + token; };
+  S.userEmail = function () { return fbUser && !fbUser.isAnonymous ? (fbUser.email || '') : ''; };
 
   S.init = function () {
     var handleP;
@@ -331,7 +399,7 @@
     }).catch(function (err) {
       S.backend = 'local';
       S.mode = 'local';
-      S.onlineProblem = err && err.code === 'no_db' ? 'signin' : 'error';
+      S.onlineProblem = err && err.code === 'no_db' ? 'signin' : err && err.code === 'badlink' ? 'badlink' : 'error';
       emit('status', 'offline');
       data = null;
       return S.load();

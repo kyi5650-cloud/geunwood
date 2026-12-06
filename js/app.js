@@ -332,6 +332,7 @@
         var q = findQuote(b.closest('tr').dataset.id);
         uiConfirm(q.no + ' (' + q.customerName + ') 견적을 삭제할까요? 되돌릴 수 없습니다.', '삭제', true).then(function (ok) {
           if (!ok) return;
+          unshareIfAny(q);
           D.quotes = D.quotes.filter(function (x) { return x !== q; });
           S.save(); toast('삭제했습니다'); route(true);
         });
@@ -761,6 +762,7 @@
     if (del) del.addEventListener('click', function () {
       uiConfirm(ed.no + ' 견적을 삭제할까요? 되돌릴 수 없습니다.', '삭제', true).then(function (ok) {
         if (!ok) return;
+        unshareIfAny(findQuote(ed.id));
         D.quotes = D.quotes.filter(function (q) { return q.id !== ed.id; });
         S.save(); editorDirty = false; toast('삭제했습니다'); location.hash = '#quotes';
       });
@@ -833,11 +835,88 @@
       D.quotes[idx] = JSON.parse(JSON.stringify(ed));
     }
     if (!S.save()) return;
+    var savedQ = findQuote(ed.id);
+    if (savedQ && savedQ.shareId && S.canShare && S.canShare()) publishShare(savedQ).catch(function () {});
     editorDirty = false;
     toast(ed.no + ' 저장했습니다');
     skipGuard = false;
     location.hash = thenPreview ? '#preview-' + ed.id : '#quote-' + ed.id;
   }
+
+
+  /* ---------- 손님에게 보낼 견적 링크 ---------- */
+  function copyText(text, okMsg) {
+    var done = function () { toast(okMsg || '복사했습니다'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+    } else fallback();
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { uiAlert('복사하지 못했습니다. 링크를 길게 눌러 직접 복사하세요.'); }
+      ta.remove();
+    }
+  }
+  function shareSnapshot(q) {
+    var s = D.settings, calc = C.calcQuote(q, S.calcOpt());
+    var rows = q.items.map(function (it, i) {
+      var l = calc.lines[i];
+      return { name: it.name, spec: spec(it), qty: C.fmt(it.qty, it.qty % 1 ? 2 : 0), bill: billLabel(it, l), price: C.fmt(it.price),
+        disc: C.num(it.discount) ? it.discount + '%' : '', amount: C.fmt(l.amount) };
+    });
+    var extras = [['운송비', q.delivery], ['재단비', q.cutting], [q.etcLabel || '기타', q.etcAmount]]
+      .filter(function (e) { return C.num(e[1]); }).map(function (e) { return { label: e[0], amount: C.fmt(e[1]) }; });
+    return {
+      v: 1,
+      quote: { no: q.no, date: q.date, validUntil: q.validUntil || '', customerName: q.customerName, customerPerson: q.customerPerson || '',
+        customerPhone: q.customerPhone || '', notes: q.notes || '', vatText: q.vatMode === 'none' ? '부가세 미적용' : '부가세 포함' },
+      company: { name: s.companyName, ceo: s.ceo, bizNo: s.bizNo, address: s.address, phone: s.phone, fax: s.fax || '', bank: s.bank || '',
+        logo: /^data:image\//.test(s.logo || '') ? s.logo : '', stamp: /^data:image\//.test(s.stamp || '') ? s.stamp : '' },
+      rows: rows, extras: extras, hasDisc: q.items.some(function (it) { return C.num(it.discount) > 0; }),
+      supply: C.fmt(calc.supply), vat: C.fmt(calc.vat), total: C.fmt(calc.total), totalKorean: C.toKoreanMoney(calc.total)
+    };
+  }
+  /* 견적의 손님용 사본을 올림 (처음이면 링크 번호를 새로 만들어 견적에 기억) */
+  function publishShare(q) {
+    var token = q.shareId || S.newShareToken();
+    return S.shareQuote(token, shareSnapshot(q)).then(function () {
+      if (!q.shareId) { q.shareId = token; S.save(); }
+      return S.viewLink(token);
+    });
+  }
+  function showShareDialog(q) {
+    toast('링크를 만드는 중…');
+    publishShare(q).then(function (url) {
+      var dlg = document.createElement('dialog');
+      dlg.className = 'ui-modal';
+      dlg.innerHTML = '<form method="dialog"><h2 style="margin-top:0">손님에게 보낼 링크</h2>' +
+        '<p class="modal-msg">' + esc(q.customerName) + ' 님이 로그인 없이 이 견적서만 볼 수 있는 링크입니다. 매입가·다른 견적은 보이지 않습니다.<br>견적을 고쳐 저장하면 같은 링크의 내용도 자동으로 바뀝니다.</p>' +
+        '<input class="modal-input" readonly value="' + esc(url) + '" style="font-size:12px">' +
+        '<div class="actions" style="flex-wrap:wrap">' +
+        '<button class="btn" value="close">닫기</button>' +
+        '<a class="btn" href="' + esc(url) + '" target="_blank" rel="noopener">열어 보기</a>' +
+        (navigator.share ? '<button class="btn" type="button" data-a="send">카톡 등으로 보내기</button>' : '') +
+        '<button class="btn primary" type="button" data-a="copy">링크 복사</button>' +
+        '</div><p class="small muted" style="margin-top:12px"><button class="btn link" type="button" data-a="stop">링크 사용 중지</button> (손님이 더 이상 볼 수 없게 함)</p></form>';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('close', function () { dlg.remove(); });
+      dlg.addEventListener('click', function (e) {
+        var a = e.target.closest('[data-a]'); if (!a) return;
+        if (a.dataset.a === 'copy') copyText(url, '링크를 복사했습니다. 카톡·문자에 붙여넣어 보내세요.');
+        if (a.dataset.a === 'send') navigator.share({ title: '견적서 ' + q.no, text: (D.settings.companyName || '') + ' 견적서 (' + q.no + ')', url: url }).catch(function () {});
+        if (a.dataset.a === 'stop') {
+          uiConfirm('이 링크를 사용 중지할까요? 손님이 더 이상 견적서를 볼 수 없습니다.', '사용 중지', true).then(function (ok) {
+            if (!ok) return;
+            S.unshareQuote(q.shareId).then(function () { delete q.shareId; S.save(); dlg.close(); toast('링크를 사용 중지했습니다'); });
+          });
+        }
+      });
+      dlg.showModal();
+      $('.modal-input', dlg).select();
+    }, function (err) {
+      uiAlert('링크를 만들지 못했습니다. 인터넷 연결을 확인하세요. (' + ((err && err.code) || '오류') + ')');
+    });
+  }
+  function unshareIfAny(q) { if (q && q.shareId && S.canShare && S.canShare()) S.unshareQuote(q.shareId).catch(function () {}); }
 
   /* ---------- 견적서 미리보기 / 출력 ---------- */
   function renderPreview(id) {
@@ -873,6 +952,7 @@
       '<button class="btn primary" id="pPdf">PDF 저장</button>' +
       '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
       (window.ClipboardItem ? '<button class="btn" id="pCopy">이미지 복사</button>' : '') +
+      (S.canShare && S.canShare() ? '<button class="btn primary" id="pShare">손님에게 보낼 링크</button>' : '') +
       (q.status === '작성' ? '<button class="btn" id="pSent">발송 완료로 표시</button>' : '<span class="badge st-' + q.status + '" style="align-self:center">' + q.status + '</span>') +
       '</div>' +
       '<div class="paper" id="paper">' +
@@ -931,6 +1011,8 @@
         });
       });
     });
+    var sh = $('#pShare');
+    if (sh) sh.addEventListener('click', function () { showShareDialog(q); });
     var sent = $('#pSent');
     if (sent) sent.addEventListener('click', function () {
       q.status = '발송'; q.updatedAt = new Date().toISOString(); S.save(); toast('발송 완료로 표시했습니다'); renderPreview(id);
@@ -1787,10 +1869,16 @@
       '<label class="f" style="max-width:220px">PIN (비우면 사용 안 함)<input name="adminPin" type="password" autocomplete="new-password" value="' + v(s.adminPin) + '"></label></div>' +
       '<div class="row" style="justify-content:flex-end;margin-bottom:24px"><button class="btn primary" type="submit">설정 저장</button></div>' +
       '</fieldset></form>' +
+      (S.canShare && S.canShare() ? '<div class="card"><h2 style="margin-top:0">기기·직원 연결</h2>' +
+        '<p class="small">내 노트북·휴대폰이나 직원 휴대폰에서 아래 링크를 <b>한 번</b> 열면 연결됩니다. 그다음부터는 평소 주소로 열면 됩니다. 로그인은 필요 없습니다.</p>' +
+        '<p class="small" style="color:#b3412e">⚠ 이 링크를 가진 사람은 모든 견적·단가를 볼 수 있습니다. 나와 직원에게만 보내세요. (손님에게는 견적서 화면의 [손님에게 보낼 링크]를 보내세요)</p>' +
+        '<div class="row"><input id="shopLink" readonly class="grow" value="' + v(S.shopLink()) + '" style="font-size:12px">' +
+        '<button class="btn primary" id="copyShopLink" type="button">링크 복사</button>' +
+        (navigator.share ? '<button class="btn" id="sendShopLink" type="button">카톡 등으로 보내기</button>' : '') + '</div>' +
+        '<div class="row" style="margin-top:10px"><button class="btn link" id="leaveShop" type="button">이 기기 연결 해제</button></div></div>' : '') +
       '<div class="card"><h2 style="margin-top:0">백업과 복원</h2>' +
       '<p class="small muted">' + (S.mode === 'db'
-        ? '모든 데이터는 온라인(' + (S.backend === 'firebase' ? 'Firebase · ' + esc(S.userEmail()) : 'Claude') + ')에 저장되어 PC·노트북·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.' +
-          (S.backend === 'firebase' ? ' <button class="btn" id="logoutBtn" type="button">로그아웃</button>' : '')
+        ? '모든 데이터는 온라인(' + (S.backend === 'firebase' ? 'Firebase' : 'Claude') + ')에 저장되어 PC·노트북·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.'
         : '모든 데이터는 이 컴퓨터의 이 브라우저 안에만 저장됩니다. 브라우저 기록을 지우거나 다른 PC를 쓰면 보이지 않으니, 일주일에 한 번 이상 백업 파일을 내려받아 USB나 클라우드에 보관하세요.') + '</p>' +
       '<div class="row"><button class="btn primary" id="bExport">백업 파일 내려받기</button>' +
       '<button class="btn" id="bImport"' + (locked ? ' disabled' : '') + '>백업 파일로 복원</button>' +
@@ -1821,10 +1909,15 @@
       s.logo = pending.logo; s.stamp = pending.stamp;
       if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
     });
-    var lo = $('#logoutBtn');
-    if (lo) lo.addEventListener('click', function () {
-      uiConfirm('로그아웃할까요? 다시 쓰려면 구글로 로그인해야 합니다.', '로그아웃').then(function (ok) { if (ok) S.signOut(); });
-    });
+    if ($('#copyShopLink')) {
+      $('#copyShopLink').addEventListener('click', function () { copyText(S.shopLink(), '가게 연결 링크를 복사했습니다. 카톡 "나에게 보내기"나 직원에게 붙여넣으세요.'); });
+      if ($('#sendShopLink')) $('#sendShopLink').addEventListener('click', function () {
+        navigator.share({ title: '근우드 견적 연결', text: '근우드 견적 프로그램 연결 링크 (한 번만 열면 됩니다)', url: S.shopLink() }).catch(function () {});
+      });
+      $('#leaveShop').addEventListener('click', function () {
+        uiConfirm('이 기기의 가게 연결을 해제할까요?\n데이터는 온라인에 그대로 남고, 연결 링크를 다시 열면 다시 연결됩니다.', '연결 해제').then(function (ok) { if (ok) S.leaveShop(); });
+      });
+    }
     $('#bExport').addEventListener('click', function () {
       download('근우드견적_백업_' + S.today().replace(/-/g, '') + '.json', JSON.stringify(D, null, 1), 'application/json')
         .then(function (ok) { if (ok) toast('백업 파일을 저장했습니다'); });
@@ -1876,20 +1969,23 @@
     if (current === 'quote' || document.querySelector('dialog[open]')) return;
     route(true);
   });
-  S.on('login', function () {
+  S.on('needShop', function () {
     setSync('login');
     view.innerHTML = '<div class="card login-card">' +
       '<h1>근우드 견적</h1>' +
-      '<p>컴퓨터·노트북·휴대폰에서 같은 견적을 보려면 구글 계정으로 로그인하세요.<br>처음 한 번만 하면 됩니다.</p>' +
-      '<button class="btn primary" id="loginBtn">Google로 로그인</button>' +
-      '<p class="small muted" id="loginMsg"></p></div>';
-    $('#loginBtn').addEventListener('click', function () {
-      $('#loginMsg').textContent = '로그인 창을 여는 중…';
-      S.signIn().catch(function (err) {
-        var c = err && err.code;
-        $('#loginMsg').textContent = c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request' ? '로그인을 취소했습니다.'
-          : c === 'auth/unauthorized-domain' ? 'Firebase에 이 주소가 허용 도메인으로 등록되지 않았습니다.'
-          : '로그인하지 못했습니다. (' + (c || '알 수 없는 오류') + ')';
+      '<p>이 기기는 아직 가게에 연결되지 않았습니다.<br>사장님께 받은 <b>가게 연결 링크</b>를 이 기기에서 한 번 열면 바로 쓸 수 있습니다.</p>' +
+      '<p class="small muted">사장님: 다른 기기에서 [설정 → 기기·직원 연결]의 링크를 카톡 등으로 보내세요.</p>' +
+      '<hr style="margin:20px 0;border:none;border-top:1px solid #eee">' +
+      '<p class="small muted">처음 사용하는 경우에만</p>' +
+      '<button class="btn" id="newShopBtn">새 가게 만들기</button>' +
+      '<p class="small muted" id="shopMsg"></p></div>';
+    $('#newShopBtn').addEventListener('click', function () {
+      uiConfirm('새 가게를 만들까요?\n이미 다른 기기에서 쓰고 있다면 만들지 말고, 그 기기의 "가게 연결 링크"를 여세요. 새로 만들면 데이터가 따로 생깁니다.', '새로 만들기').then(function (ok) {
+        if (!ok) return;
+        $('#shopMsg').textContent = '만드는 중…';
+        S.createShop().catch(function (err) {
+          $('#shopMsg').textContent = '만들지 못했습니다. (' + ((err && err.code) || '알 수 없는 오류') + ')';
+        });
       });
     });
   });
@@ -1898,6 +1994,7 @@
     D = data;
     applyMode();
     route();
+    if (S.onlineProblem === 'badlink') uiAlert('가게 연결 링크가 맞지 않거나 만료되었습니다. 사장님께 최신 링크를 다시 받아 열어 주세요. 지금은 이 기기에만 저장됩니다.');
     if (S.onlineProblem === 'error') uiAlert('온라인 저장소에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침하세요. 지금은 이 기기에만 저장됩니다.');
     if (S.onlineProblem === 'signin') uiAlert('온라인 저장소에 연결하지 못했습니다. claude.ai에 로그인한 상태로 열어야 견적이 온라인에 저장됩니다. 지금은 이 기기에만 저장됩니다.');
   });

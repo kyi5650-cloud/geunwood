@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>견적서</title>
+  <link rel="stylesheet" href="css/style.css?v=20261206d">
+  <style>
+    body { background: #f4f1ec; }
+    .v-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 14px 10px; }
+    .v-wrap { padding: 0 8px 40px; }
+    .v-msg { max-width: 460px; margin: 80px auto; text-align: center; background: #fff; border-radius: 14px; padding: 32px 24px; box-shadow: 0 2px 16px rgba(0,0,0,.08); line-height: 1.7; }
+    @media print { .v-bar { display: none !important; } .v-wrap { padding: 0; } body { background: #fff; } }
+  </style>
+</head>
+<body>
+  <div class="v-bar no-print" id="bar" hidden>
+    <button class="btn primary" id="printBtn" type="button">인쇄 / PDF로 저장</button>
+    <a class="btn" id="callBtn" hidden>전화하기</a>
+  </div>
+  <div class="v-wrap" id="wrap"><div class="v-msg">견적서를 불러오는 중…</div></div>
+
+  <script src="js/firebase-config.js?v=20261206d"></script>
+  <script>
+  (function () {
+    'use strict';
+    var wrap = document.getElementById('wrap');
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function img(src, cls) { return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(src || '') ? '<img class="' + cls + '" src="' + src + '" alt="">' : ''; }
+    function fail(msg) { wrap.innerHTML = '<div class="v-msg">' + msg + '</div>'; }
+
+    var m = location.search.match(/[?&]k=([A-Za-z0-9]{20,})/);
+    if (!m) return fail('견적서 주소가 올바르지 않습니다.<br>받으신 링크를 다시 확인해 주세요.');
+    if (!window.FIREBASE_CONFIG) return fail('견적서를 불러올 수 없습니다.');
+
+    function load(src) {
+      return new Promise(function (res, rej) { var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    }
+    var base = 'https://www.gstatic.com/firebasejs/10.14.1/';
+    load(base + 'firebase-app-compat.js').then(function () { return load(base + 'firebase-firestore-compat.js'); }).then(function () {
+      firebase.initializeApp(window.FIREBASE_CONFIG);
+      return firebase.firestore().doc('shared/' + m[1]).get();
+    }).then(function (snap) {
+      if (!snap.exists) return fail('이 견적서는 더 이상 볼 수 없습니다.<br>보내신 분께 문의해 주세요.');
+      render(snap.data());
+    }).catch(function () {
+      fail('견적서를 불러오지 못했습니다.<br>인터넷 연결을 확인하고 새로고침해 주세요.');
+    });
+
+    function render(d) {
+      var q = d.quote || {}, c = d.company || {}, rows = d.rows || [], extras = d.extras || [];
+      var hasDisc = !!d.hasDisc, cols = hasDisc ? 8 : 7;
+      document.title = '견적서 ' + (q.no || '') + ' · ' + (c.name || '');
+      var body = rows.map(function (r, i) {
+        return '<tr><td class="center">' + (i + 1) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.spec) + '</td>' +
+          '<td class="num">' + esc(r.qty) + '</td><td class="num">' + esc(r.bill) + '</td><td class="num">' + esc(r.price) + '</td>' +
+          (hasDisc ? '<td class="num">' + esc(r.disc) + '</td>' : '') + '<td class="num">' + esc(r.amount) + '</td></tr>';
+      });
+      extras.forEach(function (e) {
+        body.push('<tr><td></td><td>' + esc(e.label) + '</td><td></td><td></td><td></td><td></td>' + (hasDisc ? '<td></td>' : '') + '<td class="num">' + esc(e.amount) + '</td></tr>');
+      });
+      while (body.length < 12) body.push('<tr>' + new Array(cols + 1).join('<td>&nbsp;</td>') + '</tr>');
+      wrap.innerHTML =
+        '<div class="paper" id="paper">' +
+        '<h1 class="q-title">견 적 서</h1>' +
+        '<div class="q-head"><div class="q-to">' +
+        '<div class="to-name">' + esc(q.customerName) + ' 귀하</div>' +
+        '<div>견적번호: ' + esc(q.no) + '</div>' +
+        '<div>견적일자: ' + esc(q.date) + '</div>' +
+        '<div>유효기한: ' + esc(q.validUntil) + '</div>' +
+        (q.customerPerson ? '<div>담당자: ' + esc(q.customerPerson) + (q.customerPhone ? ' (' + esc(q.customerPhone) + ')' : '') + '</div>' : '') +
+        '<p style="margin-top:12px">아래와 같이 견적합니다.</p></div>' +
+        '<div>' + (c.logo ? '<div style="text-align:right;margin-bottom:6px">' + img(c.logo, 'q-logo') + '</div>' : '') +
+        '<table class="sup">' +
+        '<tr><th>등록번호</th><td colspan="3">' + esc(c.bizNo) + '</td></tr>' +
+        '<tr><th>상호</th><td>' + esc(c.name) + '</td><th>대표</th><td class="stamp-cell">' + esc(c.ceo) + ' (인)' + img(c.stamp, 'stamp-img') + '</td></tr>' +
+        '<tr><th>주소</th><td colspan="3">' + esc(c.address) + '</td></tr>' +
+        '<tr><th>전화</th><td>' + esc(c.phone) + '</td><th>팩스</th><td>' + esc(c.fax) + '</td></tr>' +
+        '</table></div></div>' +
+        '<div class="q-sum"><span>합계금액 (' + esc(q.vatText) + ')</span><span>일금 ' + esc(d.totalKorean) + '원정 (₩' + esc(d.total) + ')</span></div>' +
+        '<table class="lines"><thead><tr><th style="width:32px">No</th><th>품명</th><th>규격</th><th>수량</th><th>계산수량</th><th>단가</th>' + (hasDisc ? '<th>할인</th>' : '') + '<th>금액</th></tr></thead>' +
+        '<tbody>' + body.join('') + '</tbody><tfoot>' +
+        '<tr><td colspan="' + (cols - 1) + '" class="num">공급가액</td><td class="num">' + esc(d.supply) + '</td></tr>' +
+        '<tr><td colspan="' + (cols - 1) + '" class="num">부가세</td><td class="num">' + esc(d.vat) + '</td></tr>' +
+        '<tr><td colspan="' + (cols - 1) + '" class="num">합계</td><td class="num">' + esc(d.total) + '</td></tr>' +
+        '</tfoot></table>' +
+        (c.bank ? '<p style="margin-top:12px"><b>입금계좌</b> ' + esc(c.bank) + '</p>' : '') +
+        (q.notes ? '<div class="q-notes">' + esc(q.notes) + '</div>' : '') +
+        '</div>';
+      document.getElementById('bar').hidden = false;
+      var tel = String(c.phone || '').replace(/[^0-9+]/g, '');
+      if (tel.length >= 8) { var cb = document.getElementById('callBtn'); cb.hidden = false; cb.href = 'tel:' + tel; cb.textContent = '전화하기 ' + c.phone; }
+      fit();
+    }
+    function fit() {
+      var p = document.getElementById('paper'); if (!p) return;
+      p.style.zoom = '';
+      var avail = document.documentElement.clientWidth - 16, w = p.offsetWidth;
+      if (w > avail) p.style.zoom = (avail / w).toFixed(3);
+    }
+    window.addEventListener('resize', fit);
+    document.getElementById('printBtn').addEventListener('click', function () { window.print(); });
+  })();
+  </script>
+</body>
+</html>
