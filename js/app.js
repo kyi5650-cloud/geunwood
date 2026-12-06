@@ -1,0 +1,1482 @@
+/* 목재 견적 프로그램 — 화면 */
+(function () {
+  'use strict';
+  var C = window.WoodCalc;
+  var S = window.WoodStore;
+  var D = null;
+  var view = document.getElementById('view');
+  var STATUSES = ['작성', '발송', '수주', '실패'];
+
+  /* ---------- 공통 도우미 ---------- */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function won(n) { return C.fmt(n) + '원'; }
+  function v(x) { return x === 0 ? '0' : (x == null ? '' : esc(x)); }
+  function pct(r) { return (r * 100).toFixed(1) + '%'; }
+
+  var toastTimer;
+  function toast(msg) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2200);
+  }
+
+  /* 파일 내려받기: 이 PC 버전은 바로 저장, Claude 링크 버전은 저장 확인 창을 거침 */
+  function download(name, content, type) {
+    var blob = content instanceof Blob ? content : new Blob([content], { type: type || 'text/plain' });
+    if (S.isOnlineHost()) {
+      return window.claude.use('downloads').then(function (dl) {
+        if (!dl) throw { code: 'unavailable' };
+        return dl.save({ filename: name, data: blob });
+      }).then(function () { return true; }, function (err) {
+        if (err && err.code === 'declined') return false;
+        uiAlert('이 화면에서는 파일을 저장할 수 없습니다.' + (err && err.code ? ' (' + err.code + ')' : ''));
+        return false;
+      });
+    }
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    return Promise.resolve(true);
+  }
+
+  /* 화면 안 대화상자 (브라우저 기본 alert/confirm/prompt 대신) */
+  function modal(opts) {
+    return new Promise(function (resolve) {
+      var dlg = document.createElement('dialog');
+      dlg.className = 'ui-modal';
+      var btns = opts.buttons.slice().reverse();
+      dlg.innerHTML = '<form method="dialog">' +
+        (opts.title ? '<h2 style="margin-top:0">' + esc(opts.title) + '</h2>' : '') +
+        '<p class="modal-msg">' + esc(opts.message).replace(/\n/g, '<br>') + '</p>' +
+        (opts.input ? '<input class="modal-input" type="' + (opts.input === 'password' ? 'password' : 'text') + '" autocomplete="off">' : '') +
+        '<div class="actions modal-actions">' + btns.map(function (b, i) {
+          return '<button class="btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '') + '" value="' + i + '">' + esc(b.label) + '</button>';
+        }).join('') + '</div></form>';
+      document.body.appendChild(dlg);
+      var done = false;
+      function finish(val) { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(val); }
+      $('form', dlg).addEventListener('submit', function (e) {
+        e.preventDefault();
+        var idx = e.submitter ? Number(e.submitter.value) : 0;
+        var b = btns[idx] || btns[0];
+        finish(b.value === '__input' ? $('.modal-input', dlg).value : b.value);
+      });
+      dlg.addEventListener('cancel', function (e) { e.preventDefault(); finish(opts.cancelValue); });
+      dlg.showModal();
+      var focusEl = $('.modal-input', dlg) || $('.modal-actions .btn', dlg);
+      if (focusEl) focusEl.focus();
+    });
+  }
+  function uiAlert(msg) { return modal({ message: msg, buttons: [{ label: '확인', value: true, primary: true }], cancelValue: true }); }
+  function uiConfirm(msg, okLabel, danger) {
+    return modal({ message: msg, buttons: [{ label: '취소', value: false }, { label: okLabel || '확인', value: true, primary: true, danger: !!danger }], cancelValue: false });
+  }
+  function uiChoice(msg, a, b) {
+    return modal({ message: msg, buttons: [{ label: b, value: 'b' }, { label: a, value: 'a', primary: true }], cancelValue: null });
+  }
+  function uiPrompt(msg, type) {
+    return modal({ message: msg, input: type || 'text', buttons: [{ label: '취소', value: null }, { label: '확인', value: '__input', primary: true }], cancelValue: null });
+  }
+
+  /* 세션 저장(관리자 모드 기억) — 막혀 있으면 메모리로 대신 */
+  var memStore = {};
+  function sGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return memStore[k] || null; } }
+  function sSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { memStore[k] = v; } }
+  function sDel(k) { try { sessionStorage.removeItem(k); } catch (e) { delete memStore[k]; } }
+
+  /* 캔버스(견적서 이미지)를 A4 PDF로 — 길면 여러 쪽으로 나눔 */
+  function canvasToPdf(canvas) {
+    var pageW = 595.28, pageH = 841.89, margin = 28;
+    var drawW = pageW - margin * 2;
+    var sliceH = Math.floor(canvas.width * (pageH - margin * 2) / drawW);
+    var enc = new TextEncoder();
+    var parts = [], offsets = [], pos = 0;
+    function add(x) { var b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); pos += b.length; }
+    function jpegBytes(c) {
+      var b64 = c.toDataURL('image/jpeg', 0.92).split(',')[1];
+      var bin = atob(b64), out = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    var pages = [];
+    for (var y = 0; y < canvas.height; y += sliceH) {
+      var h = Math.min(sliceH, canvas.height - y);
+      var c = document.createElement('canvas');
+      c.width = canvas.width; c.height = h;
+      var g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, h);
+      g.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+      pages.push({ w: c.width, h: h, jpg: jpegBytes(c) });
+    }
+    var n = pages.length;
+    /* 객체 번호: 1 카탈로그, 2 페이지 목록, 이후 쪽마다 (페이지, 내용, 이미지) */
+    add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    function obj(num, body) { offsets[num] = pos; add(num + ' 0 obj\n'); body(); add('\nendobj\n'); }
+    obj(1, function () { add('<< /Type /Catalog /Pages 2 0 R >>'); });
+    var kids = pages.map(function (_, i) { return (3 + i * 3) + ' 0 R'; }).join(' ');
+    obj(2, function () { add('<< /Type /Pages /Kids [' + kids + '] /Count ' + n + ' >>'); });
+    pages.forEach(function (pg, i) {
+      var pNum = 3 + i * 3, cNum = pNum + 1, iNum = pNum + 2;
+      var dh = drawW * pg.h / pg.w;
+      var content = 'q ' + drawW.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + margin + ' ' + (pageH - margin - dh).toFixed(2) + ' cm /Im0 Do Q';
+      obj(pNum, function () { add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW + ' ' + pageH + '] /Resources << /XObject << /Im0 ' + iNum + ' 0 R >> >> /Contents ' + cNum + ' 0 R >>'); });
+      obj(cNum, function () { add('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream'); });
+      obj(iNum, function () {
+        add('<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.jpg.length + ' >>\nstream\n');
+        add(pg.jpg); add('\nendstream');
+      });
+    });
+    var total = 3 + n * 3;
+    var xref = pos;
+    var x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+    for (var k = 1; k < total; k++) x += String(offsets[k]).padStart(10, '0') + ' 00000 n \n';
+    add(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+
+  function spec(it) {
+    var t = C.num(it.t), w = C.num(it.w), l = C.num(it.l);
+    if (!t && !w && !l) return '';
+    if (it.unit === '장') return t + 'T ' + w + '×' + Math.round(l * 1000);
+    return t + '×' + w + '×' + l + 'm';
+  }
+
+  function billLabel(it, line) {
+    if (it.unit === '재') return C.fmt(line.jae, 2) + '재';
+    if (it.unit === 'm³') return C.fmt(line.m3, 4) + 'm³';
+    return C.fmt(line.qty, line.qty % 1 ? 2 : 0) + (it.unit || '');
+  }
+
+  function productLabel(p) {
+    var s = spec(p);
+    return p.code + ' | ' + p.name + (s ? ' | ' + s : '') + ' | ' + p.unit;
+  }
+
+  function findCustomer(id) { return D.customers.find(function (c) { return c.id === id; }); }
+  function findQuote(id) { return D.quotes.find(function (q) { return q.id === id; }); }
+
+  /* ---------- 관리자 / 직원 모드 ---------- */
+  function isAdmin() { return sGet('wq.admin') === '1'; }
+  function applyMode() {
+    var a = isAdmin();
+    document.body.classList.toggle('is-admin', a);
+    var b = $('#modeBtn');
+    $('#modeText').textContent = a ? '관리자 모드' : '직원 모드';
+    b.classList.toggle('admin', a);
+    b.title = a ? '눌러서 직원 모드로 전환' : '눌러서 관리자 모드로 전환 (매입가·마진 보기, 단가 수정)';
+  }
+  $('#modeBtn').addEventListener('click', function () {
+    if (!D) return;
+    if (isAdmin()) {
+      sDel('wq.admin'); applyMode(); if (current !== 'quote') route();
+      return;
+    }
+    var pin = D.settings.adminPin;
+    (pin ? uiPrompt('관리자 PIN을 입력하세요', 'password') : Promise.resolve(null)).then(function (input) {
+      if (pin) {
+        if (input === null) return;
+        if (input !== pin) { uiAlert('PIN이 맞지 않습니다.'); return; }
+      }
+      sSet('wq.admin', '1'); applyMode(); if (current !== 'quote') route();
+    });
+  });
+
+  /* ---------- 라우터 ---------- */
+  var current = '';
+  var lastHash = '';
+  var editorDirty = false;
+  var skipGuard = false;
+
+  /* 주소 형식: #home #quotes #new #new-c-<거래처id> #quote-<id> #copy-<id> #preview-<id> #quotes-c-<거래처id> #products #customers #config */
+  function parseHash() {
+    var h = (location.hash || '').replace(/^#\/?/, '') || 'home';
+    var m;
+    if (h === 'new') return { view: 'quote', a: 'new', nav: 'new' };
+    if ((m = h.match(/^new-c-([\w]+)$/))) return { view: 'quote', a: 'new', q: { c: m[1] }, nav: 'new' };
+    if ((m = h.match(/^quote-([\w]+)$/))) return { view: 'quote', a: m[1], nav: 'quotes' };
+    if ((m = h.match(/^copy-([\w]+)$/))) return { view: 'quote', a: 'copy', b: m[1], nav: 'quotes' };
+    if ((m = h.match(/^preview-([\w]+)$/))) return { view: 'preview', a: m[1], nav: 'quotes' };
+    if ((m = h.match(/^quotes-c-([\w]+)$/))) {
+      var c = D.customers.find(function (x) { return x.id === m[1]; });
+      return { view: 'quotes', q: { c: c ? c.name : '' }, nav: 'quotes' };
+    }
+    if (h === 'config') return { view: 'settings', nav: 'settings' };
+    if (['quotes', 'products', 'customers'].indexOf(h) >= 0) return { view: h, nav: h, q: {} };
+    return { view: 'home', nav: 'home' };
+  }
+
+  function route(keepScroll) {
+    if (!D) return;
+    if (skipGuard) { skipGuard = false; return; }
+    if (editorDirty && location.hash !== lastHash) {
+      var target = location.hash;
+      skipGuard = true;
+      location.hash = lastHash;
+      uiConfirm('저장하지 않은 견적 내용이 있습니다. 이동하면 사라집니다. 이동할까요?', '이동').then(function (ok) {
+        if (ok) { editorDirty = false; location.hash = target; }
+      });
+      return;
+    }
+    lastHash = location.hash;
+    var r = parseHash();
+    current = r.view;
+    $all('[data-nav]').forEach(function (a) { a.classList.toggle('active', a.dataset.nav === r.nav); });
+    $('#brandName').textContent = D.settings.companyName || '근우드';
+    if (keepScroll !== true) window.scrollTo(0, 0);
+    switch (r.view) {
+      case 'quotes': return renderQuotes(r.q || {});
+      case 'quote': return renderEditor(r.a, r.b, r.q);
+      case 'preview': return renderPreview(r.a);
+      case 'products': return renderProducts();
+      case 'customers': return renderCustomers();
+      case 'settings': return renderSettings();
+      default: return renderHome();
+    }
+  }
+  window.addEventListener('hashchange', function () { route(); });
+  window.addEventListener('beforeunload', function (e) {
+    if (editorDirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ---------- 홈 ---------- */
+  function renderHome() {
+    var today = S.today();
+    var month = today.slice(0, 7);
+    var qs = D.quotes;
+    var todayQs = qs.filter(function (q) { return q.date === today; });
+    var waiting = qs.filter(function (q) { return q.status === '발송'; })
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var monthQs = qs.filter(function (q) { return (q.date || '').slice(0, 7) === month; });
+    var won_ = monthQs.filter(function (q) { return q.status === '수주'; });
+    var decided = monthQs.filter(function (q) { return q.status !== '작성'; });
+    var wonSum = won_.reduce(function (s, q) { return s + (q.totals ? q.totals.total : 0); }, 0);
+    var winRate = decided.length ? won_.length / decided.length : 0;
+    var expired = waiting.filter(function (q) { return q.validUntil && q.validUntil < today; });
+
+    view.innerHTML =
+      '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">오늘의 견적</h1><span class="spacer"></span>' +
+      '<a class="btn primary" href="#new">+ 새 견적 작성</a></div>' +
+      '<div class="stats">' +
+      stat('오늘 작성한 견적', todayQs.length + '건') +
+      stat('응답 대기(발송)', waiting.length + '건') +
+      stat(month.replace('-', '년 ') + '월 수주 금액', won(wonSum)) +
+      stat(month.replace('-', '년 ') + '월 수주율', decided.length ? pct(winRate) + ' (' + won_.length + '/' + decided.length + ')' : '-') +
+      '</div>' +
+      '<div class="card"><h2 style="margin-top:0">응답 대기 중인 견적</h2>' +
+      (expired.length ? '<p class="small" style="color:var(--warn)">유효기한이 지난 견적이 ' + expired.length + '건 있습니다. 단가를 다시 확인해 재견적하세요.</p>' : '') +
+      (waiting.length ? quoteTable(waiting.slice(0, 15)) : '<p class="muted">발송 후 답을 기다리는 견적이 없습니다.</p>') +
+      '</div>' +
+      '<div class="card"><h2 style="margin-top:0">오늘 작성한 견적</h2>' +
+      (todayQs.length ? quoteTable(todayQs) : '<p class="muted">아직 오늘 작성한 견적이 없습니다.</p>') +
+      '</div>';
+    bindQuoteTable(view);
+  }
+  function stat(k, val) { return '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(val) + '</div></div>'; }
+
+  /* ---------- 견적 목록 ---------- */
+  var qFilter = { text: '', status: '', from: '', to: '' };
+
+  function itemSummary(q) {
+    var items = (q.items || []).filter(function (i) { return i.name; });
+    if (!items.length) return '';
+    return items[0].name + (items.length > 1 ? ' 외 ' + (items.length - 1) + '건' : '');
+  }
+
+  function quoteTable(list) {
+    var today = S.today();
+    var rows = list.map(function (q) {
+      var t = q.totals || {};
+      var exp = q.status === '발송' && q.validUntil && q.validUntil < today;
+      return '<tr data-id="' + q.id + '">' +
+        '<td class="nowrap"><a href="#quote-' + q.id + '">' + esc(q.no) + '</a></td>' +
+        '<td class="nowrap">' + esc(q.date) + (exp ? ' <span class="small" style="color:var(--warn)">기한 지남</span>' : '') + '</td>' +
+        '<td>' + esc(q.customerName) + '</td>' +
+        '<td>' + esc(itemSummary(q)) + '</td>' +
+        '<td class="num">' + won(t.total || 0) + '</td>' +
+        '<td class="num admin-only">' + (t.itemsSum ? pct(t.marginRate || 0) : '-') + '</td>' +
+        '<td><select data-act="status" class="small">' + STATUSES.map(function (s) {
+          return '<option' + (s === q.status ? ' selected' : '') + '>' + s + '</option>';
+        }).join('') + '</select></td>' +
+        '<td class="nowrap">' +
+        '<a class="btn sm" href="#preview-' + q.id + '">견적서</a> ' +
+        '<a class="btn sm" href="#copy-' + q.id + '">복사·재견적</a> ' +
+        '<button class="btn sm danger" data-act="del">삭제</button>' +
+        '</td></tr>';
+    }).join('');
+    return '<div class="table-wrap"><table class="t"><thead><tr>' +
+      '<th>견적번호</th><th>작성일</th><th>거래처</th><th>품목</th><th class="num">합계</th><th class="num admin-only">마진율</th><th>상태</th><th></th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function bindQuoteTable(root) {
+    $all('select[data-act=status]', root).forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        var q = findQuote(sel.closest('tr').dataset.id);
+        q.status = sel.value; q.updatedAt = new Date().toISOString();
+        S.save(); toast(q.no + ' → ' + q.status);
+      });
+    });
+    $all('button[data-act=del]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var q = findQuote(b.closest('tr').dataset.id);
+        uiConfirm(q.no + ' (' + q.customerName + ') 견적을 삭제할까요? 되돌릴 수 없습니다.', '삭제', true).then(function (ok) {
+          if (!ok) return;
+          D.quotes = D.quotes.filter(function (x) { return x !== q; });
+          S.save(); toast('삭제했습니다'); route(true);
+        });
+      });
+    });
+  }
+
+  function renderQuotes(query) {
+    if (query.c) { qFilter.text = query.c; }
+    view.innerHTML =
+      '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">견적 목록</h1><span class="spacer"></span>' +
+      '<button class="btn" id="exportQuotes">엑셀(CSV) 내보내기</button>' +
+      '<a class="btn primary" href="#new">+ 새 견적</a></div>' +
+      '<div class="card row">' +
+      '<label class="f grow">검색 (견적번호·거래처·품목)<input id="fText" value="' + esc(qFilter.text) + '" placeholder="예: 한빛, 합판, Q-2026"></label>' +
+      '<label class="f">상태<select id="fStatus"><option value="">전체</option>' + STATUSES.map(function (s) {
+        return '<option' + (qFilter.status === s ? ' selected' : '') + '>' + s + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">시작일<input type="date" id="fFrom" value="' + esc(qFilter.from) + '"></label>' +
+      '<label class="f">종료일<input type="date" id="fTo" value="' + esc(qFilter.to) + '"></label>' +
+      '<button class="btn" id="fReset">초기화</button>' +
+      '</div><div id="qList"></div>';
+
+    function filtered() {
+      var t = qFilter.text.trim().toLowerCase();
+      return D.quotes.filter(function (q) {
+        if (qFilter.status && q.status !== qFilter.status) return false;
+        if (qFilter.from && q.date < qFilter.from) return false;
+        if (qFilter.to && q.date > qFilter.to) return false;
+        if (t) {
+          var hay = [q.no, q.customerName, q.customerPerson].concat((q.items || []).map(function (i) { return i.name; })).join(' ').toLowerCase();
+          if (hay.indexOf(t) < 0) return false;
+        }
+        return true;
+      }).sort(function (a, b) { return (b.no || '').localeCompare(a.no || ''); });
+    }
+    function draw() {
+      var list = filtered();
+      var sum = list.reduce(function (s, q) { return s + (q.totals ? q.totals.total : 0); }, 0);
+      $('#qList').innerHTML = list.length
+        ? '<p class="muted small">' + list.length + '건 · 합계 ' + won(sum) + '</p>' + quoteTable(list)
+        : '<div class="card muted">조건에 맞는 견적이 없습니다.</div>';
+      bindQuoteTable($('#qList'));
+    }
+    $('#fText').addEventListener('input', function (e) { qFilter.text = e.target.value; draw(); });
+    $('#fStatus').addEventListener('change', function (e) { qFilter.status = e.target.value; draw(); });
+    $('#fFrom').addEventListener('change', function (e) { qFilter.from = e.target.value; draw(); });
+    $('#fTo').addEventListener('change', function (e) { qFilter.to = e.target.value; draw(); });
+    $('#fReset').addEventListener('click', function () { qFilter = { text: '', status: '', from: '', to: '' }; location.hash = '#quotes'; renderQuotes({}); });
+    $('#exportQuotes').addEventListener('click', function () {
+      var rows = [['견적번호', '작성일', '유효기한', '거래처', '상태', '품목', '공급가액', '부가세', '합계'].concat(isAdmin() ? ['매입합계', '이익', '마진율'] : [])];
+      filtered().forEach(function (q) {
+        var t = q.totals || {};
+        var r = [q.no, q.date, q.validUntil, q.customerName, q.status, itemSummary(q), t.supply, t.vat, t.total];
+        if (isAdmin()) r = r.concat([t.costSum, t.margin, t.itemsSum ? pct(t.marginRate) : '']);
+        rows.push(r);
+      });
+      download('견적목록_' + S.today() + '.csv', toCSV(rows), 'text/csv;charset=utf-8');
+    });
+    draw();
+  }
+
+  /* ---------- 견적 작성 / 수정 ---------- */
+  var ed = null;
+
+  function blankItem(discount) {
+    return { productId: '', name: '', t: '', w: '', l: '', qty: '', unit: '개', price: '', cost: '', discount: discount || 0 };
+  }
+
+  function newQuote() {
+    var s = D.settings;
+    var today = S.today();
+    return {
+      id: '', no: '', date: today, validUntil: S.addDays(today, Number(s.validDays) || 7),
+      customerId: '', customerName: '', customerPerson: '', customerPhone: '',
+      status: '작성', items: [blankItem(0), blankItem(0), blankItem(0)],
+      delivery: '', cutting: '', etcLabel: '기타', etcAmount: '',
+      vatMode: s.vatMode || 'separate', notes: s.notes || '', memo: ''
+    };
+  }
+
+  function setCustomer(q, c) {
+    if (c) {
+      q.customerId = c.id; q.customerName = c.name; q.customerPerson = c.person || ''; q.customerPhone = c.phone || '';
+    } else {
+      q.customerId = '';
+    }
+  }
+
+  function renderEditor(idOrNew, copyFrom, query) {
+    if (idOrNew === 'copy') {
+      var src = findQuote(copyFrom);
+      if (!src) { view.innerHTML = '<div class="card">원본 견적을 찾을 수 없습니다.</div>'; return; }
+      ed = newQuote();
+      ['customerId', 'customerName', 'customerPerson', 'customerPhone', 'delivery', 'cutting', 'etcLabel', 'etcAmount', 'vatMode', 'notes']
+        .forEach(function (k) { ed[k] = src[k]; });
+      view.innerHTML = '<div class="card muted">단가 기준을 선택하세요…</div>';
+      uiChoice(src.no + ' 견적을 복사합니다.\n현재 단가표 기준으로 단가를 다시 불러올까요?', '현재 단가로 재계산', '원래 단가 그대로').then(function (pick) {
+        if (pick === null) { location.hash = '#quotes'; return; }
+        ed.items = src.items.map(function (it) {
+          var n = JSON.parse(JSON.stringify(it));
+          if (pick === 'a' && n.productId) {
+            var p = D.products.find(function (x) { return x.id === n.productId; });
+            if (p) { n.price = p.price; n.cost = p.cost; }
+          }
+          return n;
+        });
+        ed.memo = '원본: ' + src.no;
+        editorDirty = true;
+        drawEditor();
+      });
+      return;
+    } else if (idOrNew === 'new' || !idOrNew) {
+      ed = newQuote();
+      if (query && query.c) {
+        var c = findCustomer(query.c);
+        setCustomer(ed, c);
+        var d = S.customerDiscount(c);
+        ed.items.forEach(function (it) { it.discount = d; });
+      }
+      editorDirty = false;
+    } else {
+      var q = findQuote(idOrNew);
+      if (!q) { view.innerHTML = '<div class="card">견적을 찾을 수 없습니다. <a href="#quotes">목록으로</a></div>'; return; }
+      ed = JSON.parse(JSON.stringify(q));
+      if (!ed.items.length) ed.items.push(blankItem(0));
+      editorDirty = false;
+    }
+    drawEditor();
+  }
+
+  function rowHtml(it, i) {
+    var units = C.UNITS.map(function (u) { return '<option' + (u === it.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('');
+    return '<tr data-i="' + i + '">' +
+      '<td class="center muted">' + (i + 1) + '</td>' +
+      '<td class="c-name"><input data-k="name" list="prodList" value="' + v(it.name) + '" placeholder="품목 검색 또는 직접 입력"></td>' +
+      '<td class="c-dim"><input class="n" data-k="t" type="number" step="any" min="0" value="' + v(it.t) + '"></td>' +
+      '<td class="c-dim"><input class="n" data-k="w" type="number" step="any" min="0" value="' + v(it.w) + '"></td>' +
+      '<td class="c-dim"><input class="n" data-k="l" type="number" step="any" min="0" value="' + v(it.l) + '"></td>' +
+      '<td class="c-qty"><input class="n" data-k="qty" type="number" step="any" min="0" value="' + v(it.qty) + '"></td>' +
+      '<td class="c-unit"><select data-k="unit">' + units + '</select></td>' +
+      '<td class="calc" data-c="bill"></td>' +
+      '<td class="c-price"><input class="n" data-k="price" type="number" step="any" min="0" value="' + v(it.price) + '"></td>' +
+      '<td class="c-disc"><input class="n" data-k="discount" type="number" step="any" min="0" max="100" value="' + v(it.discount) + '"></td>' +
+      '<td class="calc" data-c="amount"></td>' +
+      '<td class="c-price admin-only"><input class="n" data-k="cost" type="number" step="any" min="0" value="' + v(it.cost) + '"></td>' +
+      '<td class="calc admin-only" data-c="margin"></td>' +
+      '<td><button class="btn link" data-act="delrow" tabindex="-1" title="행 삭제">✕</button></td>' +
+      '</tr>';
+  }
+
+  function drawEditor() {
+    var isNew = !ed.id;
+    var custOpts = D.customers.map(function (c) { return '<option value="' + esc(c.name) + '">' + esc(c.grade + ' · ' + (c.person || '')) + '</option>'; }).join('');
+    var prodOpts = D.products.filter(function (p) { return p.active !== false; })
+      .map(function (p) { return '<option value="' + esc(productLabel(p)) + '"></option>'; }).join('');
+    var cust = findCustomer(ed.customerId);
+    view.innerHTML =
+      '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">' + (isNew ? '새 견적' : '견적 수정 · ' + esc(ed.no)) + '</h1><span class="spacer"></span>' +
+      (isNew ? '' : '<a class="btn" href="#preview-' + ed.id + '">견적서 보기</a>') +
+      '<a class="btn" href="#quotes">목록</a></div>' +
+      '<datalist id="custList">' + custOpts + '</datalist><datalist id="prodList">' + prodOpts + '</datalist>' +
+      '<div class="card"><div class="row">' +
+      '<label class="f grow">거래처 (검색 또는 직접 입력)<input id="eCust" list="custList" value="' + v(ed.customerName) + '" placeholder="거래처 상호"></label>' +
+      '<label class="f">담당자<input id="ePerson" value="' + v(ed.customerPerson) + '"></label>' +
+      '<label class="f">연락처<input id="ePhone" value="' + v(ed.customerPhone) + '"></label>' +
+      '<label class="f">작성일<input type="date" id="eDate" value="' + v(ed.date) + '"></label>' +
+      '<label class="f">유효기한<input type="date" id="eValid" value="' + v(ed.validUntil) + '"></label>' +
+      '<label class="f">상태<select id="eStatus">' + STATUSES.map(function (s) { return '<option' + (s === ed.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
+      '</div><p class="small muted" id="custInfo" style="margin:10px 0 0">' + custInfo(cust) + '</p></div>' +
+      '<div class="table-wrap" style="margin-bottom:10px"><table class="t items"><thead><tr>' +
+      '<th>No</th><th>품목</th><th class="num">두께(mm)</th><th class="num">폭(mm)</th><th class="num">길이(m)</th><th class="num">수량(개)</th><th>단위</th>' +
+      '<th class="num">계산수량</th><th class="num">단가(원)</th><th class="num">할인%</th><th class="num">금액</th>' +
+      '<th class="num admin-only">매입단가</th><th class="num admin-only">마진</th><th></th>' +
+      '</tr></thead><tbody id="eRows">' + ed.items.map(rowHtml).join('') + '</tbody></table></div>' +
+      '<div class="row" style="margin-bottom:16px">' +
+      '<button class="btn" id="addRow">+ 행 추가</button>' +
+      '<button class="btn" id="applyDisc">거래처 할인율 전체 적용</button>' +
+      '<span class="small muted">팁: 품목 칸에 코드나 이름 일부를 입력하면 단가표에서 고를 수 있습니다. Enter 키로 다음 칸으로 이동합니다.</span>' +
+      '</div>' +
+      '<div class="row" style="align-items:flex-start">' +
+      '<div class="card grow">' +
+      '<div class="row">' +
+      '<label class="f">운송비<input id="eDelivery" type="number" step="any" min="0" value="' + v(ed.delivery) + '"></label>' +
+      '<label class="f">재단비<input id="eCutting" type="number" step="any" min="0" value="' + v(ed.cutting) + '"></label>' +
+      '<label class="f">기타 항목명<input id="eEtcLabel" value="' + v(ed.etcLabel) + '" style="width:110px"></label>' +
+      '<label class="f">기타 금액<input id="eEtc" type="number" step="any" value="' + v(ed.etcAmount) + '"></label>' +
+      '<label class="f">부가세<select id="eVat">' +
+      [['separate', '별도 (공급가 + 10%)'], ['included', '포함 (합계에 포함)'], ['none', '미적용']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (ed.vatMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '</div>' +
+      '<label class="f" style="margin-top:12px">견적서 비고 (견적서에 인쇄됨)<textarea id="eNotes" rows="3">' + esc(ed.notes) + '</textarea></label>' +
+      '<label class="f" style="margin-top:10px">내부 메모 (인쇄 안 됨)<textarea id="eMemo" rows="2">' + esc(ed.memo) + '</textarea></label>' +
+      '</div>' +
+      '<div class="card" style="min-width:340px"><div class="totals" id="eTotals"></div>' +
+      '<div class="admin-only" style="margin-top:12px"><div class="margin-box" id="eMargin"></div></div>' +
+      '<div class="row" style="margin-top:16px;justify-content:flex-end">' +
+      (isNew ? '' : '<button class="btn danger" id="eDelete">삭제</button>') +
+      '<button class="btn" id="eSave">저장</button>' +
+      '<button class="btn primary" id="eSavePreview">저장 후 견적서 보기</button>' +
+      '</div></div></div>';
+
+    bindEditor();
+    refreshCalc();
+  }
+
+  function custInfo(c) {
+    if (!c) return '등록되지 않은 거래처는 소매 할인율(' + (D.settings.grades['소매'] || 0) + '%)이 기본으로 적용됩니다.';
+    return esc(c.name) + ' · 등급 ' + esc(c.grade) + ' · 적용 할인율 ' + S.customerDiscount(c) + '%' + (c.memo ? ' · ' + esc(c.memo) : '');
+  }
+
+  function currentDiscount() {
+    return S.customerDiscount(findCustomer(ed.customerId));
+  }
+
+  function refreshCalc() {
+    var calc = C.calcQuote(ed, S.calcOpt());
+    $all('#eRows tr').forEach(function (tr, i) {
+      var it = ed.items[i], line = calc.lines[i];
+      var hasDims = line.jae > 0;
+      var extra = (it.unit !== '재' && it.unit !== 'm³' && hasDims && it.unit !== '장') ? ' <span class="muted small">(' + C.fmt(line.jae, 2) + '재)</span>' : '';
+      $('[data-c=bill]', tr).innerHTML = line.qty ? billLabel(it, line) + extra : '';
+      $('[data-c=amount]', tr).textContent = line.amount ? C.fmt(line.amount) : '';
+      var m = line.amount - line.costAmount;
+      $('[data-c=margin]', tr).textContent = line.amount && C.num(it.cost) ? C.fmt(m) : '';
+    });
+    var vatLabel = ed.vatMode === 'included' ? '(포함)' : ed.vatMode === 'none' ? '(미적용)' : '(별도)';
+    $('#eTotals').innerHTML =
+      '<div class="k">품목 합계 <span class="small">(' + C.fmt(calc.jaeSum, 2) + '재 · ' + C.fmt(calc.m3Sum, 3) + 'm³)</span></div><div class="v">' + won(calc.itemsSum) + '</div>' +
+      '<div class="k">운송·재단·기타</div><div class="v">' + won(calc.extras) + '</div>' +
+      '<div class="k">공급가액</div><div class="v">' + won(calc.supply) + '</div>' +
+      '<div class="k">부가세 ' + vatLabel + '</div><div class="v">' + won(calc.vat) + '</div>' +
+      '<div class="k grand">합계</div><div class="v grand">' + won(calc.total) + '</div>';
+    var mb = $('#eMargin');
+    mb.classList.toggle('low', calc.itemsSum > 0 && calc.marginRate < 0.1);
+    mb.innerHTML = calc.itemsSum > 0
+      ? '매입 합계 ' + won(calc.costSum) + ' · 이익 <b>' + won(calc.margin) + '</b> · 마진율 <b>' + pct(calc.marginRate) + '</b>' +
+        (calc.marginRate < 0.1 ? '<br><span class="small">마진율이 10% 미만입니다. 단가를 확인하세요.</span>' : '')
+      : '품목을 입력하면 마진이 계산됩니다.';
+    return calc;
+  }
+
+  function markDirty() { editorDirty = true; }
+
+  function bindEditor() {
+    var tbody = $('#eRows');
+
+    tbody.addEventListener('input', function (e) {
+      var k = e.target.dataset.k;
+      if (!k) return;
+      var i = Number(e.target.closest('tr').dataset.i);
+      ed.items[i][k] = e.target.value;
+      if (k === 'name') {
+        var p = matchProduct(e.target.value);
+        if (p) { fillFromProduct(i, p); }
+      }
+      markDirty();
+      refreshCalc();
+    });
+    tbody.addEventListener('change', function (e) {
+      if (e.target.dataset.k === 'unit') { ed.items[Number(e.target.closest('tr').dataset.i)].unit = e.target.value; refreshCalc(); }
+    });
+    tbody.addEventListener('click', function (e) {
+      if (e.target.dataset.act !== 'delrow') return;
+      var i = Number(e.target.closest('tr').dataset.i);
+      ed.items.splice(i, 1);
+      if (!ed.items.length) ed.items.push(blankItem(currentDiscount()));
+      redrawRows(); markDirty();
+    });
+    tbody.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      var fields = $all('input, select', tbody).filter(function (el) { return el.offsetParent !== null; });
+      var idx = fields.indexOf(e.target);
+      if (idx === fields.length - 1) {
+        addRow();
+      } else if (idx >= 0) {
+        fields[idx + 1].focus();
+        if (fields[idx + 1].select) fields[idx + 1].select();
+      }
+    });
+
+    $('#addRow').addEventListener('click', addRow);
+    $('#applyDisc').addEventListener('click', function () {
+      var d = currentDiscount();
+      ed.items.forEach(function (it) { it.discount = d; });
+      redrawRows(); markDirty(); toast('모든 행에 할인율 ' + d + '% 적용');
+    });
+
+    $('#eCust').addEventListener('input', function (e) {
+      ed.customerName = e.target.value;
+      var c = D.customers.find(function (x) { return x.name === e.target.value.trim(); });
+      var before = ed.customerId;
+      setCustomer(ed, c);
+      if (c && c.id !== before) {
+        $('#ePerson').value = ed.customerPerson;
+        $('#ePhone').value = ed.customerPhone;
+        var d = S.customerDiscount(c);
+        ed.items.forEach(function (it) { it.discount = d; });
+        redrawRows();
+        toast(c.name + ' · 할인율 ' + d + '% 적용');
+      }
+      $('#custInfo').innerHTML = custInfo(c);
+      markDirty();
+    });
+    [['ePerson', 'customerPerson'], ['ePhone', 'customerPhone'], ['eDate', 'date'], ['eValid', 'validUntil'], ['eStatus', 'status'],
+      ['eDelivery', 'delivery'], ['eCutting', 'cutting'], ['eEtcLabel', 'etcLabel'], ['eEtc', 'etcAmount'], ['eVat', 'vatMode'],
+      ['eNotes', 'notes'], ['eMemo', 'memo']].forEach(function (pair) {
+      var el = $('#' + pair[0]);
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () {
+        ed[pair[1]] = el.value;
+        if (pair[0] === 'eDate' && el.value) {
+          ed.validUntil = S.addDays(el.value, Number(D.settings.validDays) || 7);
+          $('#eValid').value = ed.validUntil;
+        }
+        markDirty(); refreshCalc();
+      });
+    });
+
+    $('#eSave').addEventListener('click', function () { saveQuote(false); });
+    $('#eSavePreview').addEventListener('click', function () { saveQuote(true); });
+    var del = $('#eDelete');
+    if (del) del.addEventListener('click', function () {
+      uiConfirm(ed.no + ' 견적을 삭제할까요? 되돌릴 수 없습니다.', '삭제', true).then(function (ok) {
+        if (!ok) return;
+        D.quotes = D.quotes.filter(function (q) { return q.id !== ed.id; });
+        S.save(); editorDirty = false; toast('삭제했습니다'); location.hash = '#quotes';
+      });
+    });
+  }
+
+  function matchProduct(val) {
+    val = (val || '').trim();
+    if (!val) return null;
+    return D.products.find(function (p) { return productLabel(p) === val; }) || null;
+  }
+
+  function fillFromProduct(i, p) {
+    var it = ed.items[i];
+    it.productId = p.id; it.name = p.name; it.t = p.t; it.w = p.w; it.l = p.l;
+    it.unit = p.unit; it.price = p.price; it.cost = p.cost;
+    var tr = $('#eRows tr[data-i="' + i + '"]');
+    var tmp = document.createElement('tbody');
+    tmp.innerHTML = rowHtml(it, i);
+    tr.replaceWith(tmp.firstChild);
+    var q = $('#eRows tr[data-i="' + i + '"] input[data-k=qty]');
+    if (q) { q.focus(); q.select(); }
+  }
+
+  function redrawRows() {
+    $('#eRows').innerHTML = ed.items.map(rowHtml).join('');
+    refreshCalc();
+  }
+
+  function addRow() {
+    ed.items.push(blankItem(currentDiscount()));
+    redrawRows();
+    var rows = $all('#eRows tr');
+    $('input[data-k=name]', rows[rows.length - 1]).focus();
+  }
+
+  function saveQuote(thenPreview) {
+    if (!ed.customerName.trim()) { uiAlert('거래처를 입력하세요.'); $('#eCust').focus(); return; }
+    var items = ed.items.filter(function (it) { return String(it.name).trim() || C.num(it.qty) || C.num(it.price); });
+    if (!items.length) { uiAlert('품목을 하나 이상 입력하세요.'); return; }
+    for (var i = 0; i < items.length; i++) {
+      if (!String(items[i].name).trim()) { uiAlert((i + 1) + '번째 줄의 품목명을 입력하세요.'); return; }
+      if (!(C.num(items[i].qty) > 0)) { uiAlert('"' + items[i].name + '"의 수량을 입력하세요.'); return; }
+      if ((items[i].unit === '재' || items[i].unit === 'm³') && !(C.num(items[i].t) && C.num(items[i].w) && C.num(items[i].l))) {
+        uiAlert('"' + items[i].name + '"은(는) ' + items[i].unit + ' 단위라서 두께·폭·길이가 모두 필요합니다.'); return;
+      }
+    }
+    var numKeys = ['t', 'w', 'l', 'qty', 'price', 'cost', 'discount'];
+    ed.items = items.map(function (it) {
+      var n = Object.assign({}, it);
+      numKeys.forEach(function (k) { n[k] = C.num(n[k]); });
+      n.name = String(n.name).trim();
+      return n;
+    });
+    ['delivery', 'cutting', 'etcAmount'].forEach(function (k) { ed[k] = C.num(ed[k]); });
+    ed.customerName = ed.customerName.trim();
+    var calc = C.calcQuote(ed, S.calcOpt());
+    ed.totals = {
+      itemsSum: calc.itemsSum, extras: calc.extras, supply: calc.supply, vat: calc.vat, total: calc.total,
+      costSum: calc.costSum, margin: calc.margin, marginRate: calc.marginRate
+    };
+    ed.updatedAt = new Date().toISOString();
+    if (!ed.id) {
+      ed.id = S.uid();
+      ed.no = S.nextQuoteNo(ed.date);
+      ed.createdAt = ed.updatedAt;
+      D.quotes.push(JSON.parse(JSON.stringify(ed)));
+    } else {
+      var idx = D.quotes.findIndex(function (q) { return q.id === ed.id; });
+      D.quotes[idx] = JSON.parse(JSON.stringify(ed));
+    }
+    if (!S.save()) return;
+    editorDirty = false;
+    toast(ed.no + ' 저장했습니다');
+    skipGuard = false;
+    location.hash = thenPreview ? '#preview-' + ed.id : '#quote-' + ed.id;
+  }
+
+  /* ---------- 견적서 미리보기 / 출력 ---------- */
+  function renderPreview(id) {
+    var q = findQuote(id);
+    if (!q) { view.innerHTML = '<div class="card">견적을 찾을 수 없습니다.</div>'; return; }
+    var s = D.settings;
+    var calc = C.calcQuote(q, S.calcOpt());
+    var hasDisc = q.items.some(function (it) { return C.num(it.discount) > 0; });
+    var rows = q.items.map(function (it, i) {
+      var line = calc.lines[i];
+      return '<tr><td class="center">' + (i + 1) + '</td><td>' + esc(it.name) + '</td><td>' + esc(spec(it)) + '</td>' +
+        '<td class="num">' + C.fmt(it.qty, it.qty % 1 ? 2 : 0) + '</td>' +
+        '<td class="num">' + billLabel(it, line) + '</td>' +
+        '<td class="num">' + C.fmt(it.price) + '</td>' +
+        (hasDisc ? '<td class="num">' + (C.num(it.discount) ? it.discount + '%' : '') + '</td>' : '') +
+        '<td class="num">' + C.fmt(line.amount) + '</td></tr>';
+    });
+    var extras = [['운송비', q.delivery], ['재단비', q.cutting], [q.etcLabel || '기타', q.etcAmount]].filter(function (e) { return C.num(e[1]); });
+    extras.forEach(function (e) {
+      rows.push('<tr><td></td><td>' + esc(e[0]) + '</td><td></td><td></td><td></td><td></td>' + (hasDisc ? '<td></td>' : '') + '<td class="num">' + C.fmt(e[1]) + '</td></tr>');
+    });
+    var cols = hasDisc ? 8 : 7;
+    while (rows.length < 12) rows.push('<tr>' + new Array(cols + 1).join('<td>&nbsp;</td>') + '</tr>');
+    var vatText = q.vatMode === 'included' ? '부가세 포함' : q.vatMode === 'none' ? '부가세 미적용' : '부가세 포함';
+
+    view.innerHTML =
+      '<div class="preview-bar">' +
+      '<a class="btn" href="#quote-' + q.id + '">← 수정</a>' +
+      (S.isOnlineHost() ? '' : '<button class="btn" id="pPrint">인쇄</button>') +
+      '<button class="btn primary" id="pPdf">PDF 저장</button>' +
+      '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
+      (window.ClipboardItem ? '<button class="btn" id="pCopy">이미지 복사</button>' : '') +
+      (q.status === '작성' ? '<button class="btn" id="pSent">발송 완료로 표시</button>' : '<span class="badge st-' + q.status + '" style="align-self:center">' + q.status + '</span>') +
+      '</div>' +
+      '<div class="paper" id="paper">' +
+      '<h1 class="q-title">견 적 서</h1>' +
+      '<div class="q-head"><div class="q-to">' +
+      '<div class="to-name">' + esc(q.customerName) + ' 귀하</div>' +
+      '<div>견적번호: ' + esc(q.no) + '</div>' +
+      '<div>견적일자: ' + esc(q.date) + '</div>' +
+      '<div>유효기한: ' + esc(q.validUntil || '') + '</div>' +
+      (q.customerPerson ? '<div>담당자: ' + esc(q.customerPerson) + (q.customerPhone ? ' (' + esc(q.customerPhone) + ')' : '') + '</div>' : '') +
+      '<p style="margin-top:12px">아래와 같이 견적합니다.</p>' +
+      '</div>' +
+      '<div>' + (s.logo ? '<div style="text-align:right;margin-bottom:6px"><img class="q-logo" src="' + s.logo + '" alt=""></div>' : '') +
+      '<table class="sup">' +
+      '<tr><th>등록번호</th><td colspan="3">' + esc(s.bizNo) + '</td></tr>' +
+      '<tr><th>상호</th><td>' + esc(s.companyName) + '</td><th>대표</th><td class="stamp-cell">' + esc(s.ceo) + ' (인)' +
+      (s.stamp ? '<img class="stamp-img" src="' + s.stamp + '" alt="">' : '') + '</td></tr>' +
+      '<tr><th>주소</th><td colspan="3">' + esc(s.address) + '</td></tr>' +
+      '<tr><th>전화</th><td>' + esc(s.phone) + '</td><th>팩스</th><td>' + esc(s.fax) + '</td></tr>' +
+      '</table></div></div>' +
+      '<div class="q-sum"><span>합계금액 (' + vatText + ')</span><span>일금 ' + C.toKoreanMoney(calc.total) + '원정 (₩' + C.fmt(calc.total) + ')</span></div>' +
+      '<table class="lines"><thead><tr><th style="width:32px">No</th><th>품명</th><th>규격</th><th>수량</th><th>계산수량</th><th>단가</th>' + (hasDisc ? '<th>할인</th>' : '') + '<th>금액</th></tr></thead>' +
+      '<tbody>' + rows.join('') + '</tbody>' +
+      '<tfoot>' +
+      '<tr><td colspan="' + (cols - 1) + '" class="num">공급가액</td><td class="num">' + C.fmt(calc.supply) + '</td></tr>' +
+      '<tr><td colspan="' + (cols - 1) + '" class="num">부가세</td><td class="num">' + C.fmt(calc.vat) + '</td></tr>' +
+      '<tr><td colspan="' + (cols - 1) + '" class="num">합계</td><td class="num">' + C.fmt(calc.total) + '</td></tr>' +
+      '</tfoot></table>' +
+      (s.bank ? '<p style="margin-top:12px"><b>입금계좌</b> ' + esc(s.bank) + '</p>' : '') +
+      (q.notes ? '<div class="q-notes">' + esc(q.notes) + '</div>' : '') +
+      '</div>';
+
+    fitPaper();
+    var pr = $('#pPrint');
+    if (pr) pr.addEventListener('click', function () { window.print(); });
+    var fileBase = '견적서_' + q.no + '_' + q.customerName.replace(/[\\/:*?"<>|]/g, '');
+    $('#pPdf').addEventListener('click', function () {
+      quoteImage(q, calc).then(function (canvas) {
+        return download(fileBase + '.pdf', canvasToPdf(canvas));
+      }).then(function (ok) { if (ok) toast('PDF를 저장했습니다'); });
+    });
+    $('#pImage').addEventListener('click', function () {
+      quoteImage(q, calc).then(function (canvas) {
+        return new Promise(function (res) { canvas.toBlob(res); });
+      }).then(function (b) { return download(fileBase + '.png', b); })
+        .then(function (ok) { if (ok) toast('이미지를 저장했습니다'); });
+    });
+    var cp = $('#pCopy');
+    if (cp) cp.addEventListener('click', function () {
+      quoteImage(q, calc).then(function (canvas) {
+        canvas.toBlob(function (b) {
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': b })])
+            .then(function () { toast('복사했습니다. 카카오톡 대화창에 Ctrl+V로 붙여넣으세요.'); })
+            .catch(function () { uiAlert('이 브라우저에서는 이미지 복사가 막혀 있습니다. [이미지 저장]을 사용하세요.'); });
+        });
+      });
+    });
+    var sent = $('#pSent');
+    if (sent) sent.addEventListener('click', function () {
+      q.status = '발송'; q.updatedAt = new Date().toISOString(); S.save(); toast('발송 완료로 표시했습니다'); renderPreview(id);
+    });
+  }
+
+  /* 화면이 좁으면 A4 견적서를 화면 폭에 맞게 축소 (인쇄에는 영향 없음) */
+  function fitPaper() {
+    var paper = $('#paper');
+    if (!paper) return;
+    paper.style.zoom = '';
+    var avail = view.clientWidth - 8;
+    var w = paper.offsetWidth;
+    if (w > avail) paper.style.zoom = (avail / w).toFixed(3);
+  }
+  window.addEventListener('resize', function () { if (current === 'preview') fitPaper(); });
+
+  function loadImg(src) {
+    return new Promise(function (resolve) {
+      if (!src) return resolve(null);
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { resolve(null); };
+      img.src = src;
+    });
+  }
+
+  /* 카톡 전송용 견적서 이미지 (캔버스에 직접 그림) */
+  function quoteImage(q, calc) {
+    var s = D.settings;
+    return Promise.all([loadImg(s.stamp), loadImg(s.logo)]).then(function (imgs) {
+      var stamp = imgs[0], logo = imgs[1];
+      var W = 900, pad = 36, rowH = 30;
+      var extras = [['운송비', q.delivery], ['재단비', q.cutting], [q.etcLabel || '기타', q.etcAmount]].filter(function (e) { return C.num(e[1]); });
+      var nRows = q.items.length + extras.length;
+      var noteLines = (q.notes || '').split('\n');
+      var H = 330 + (nRows + 1) * rowH + 3 * rowH + 40 + noteLines.length * 20 + 50;
+      var scale = 2;
+      var cv = document.createElement('canvas');
+      cv.width = W * scale; cv.height = H * scale;
+      var g = cv.getContext('2d');
+      g.scale(scale, scale);
+      var font = '"Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#111'; g.textBaseline = 'middle';
+
+      g.font = 'bold 32px ' + font; g.textAlign = 'center';
+      g.fillText('견 적 서', W / 2, 50);
+      if (logo) { var lh = 36, lw = Math.min(150, logo.width * lh / logo.height); g.drawImage(logo, W - pad - lw, 30, lw, lh); }
+
+      g.textAlign = 'left';
+      g.font = 'bold 20px ' + font;
+      g.fillText(q.customerName + ' 귀하', pad, 108);
+      g.fillRect(pad, 124, 360, 1.5);
+      g.font = '14px ' + font;
+      g.fillText('견적번호: ' + q.no, pad, 146);
+      g.fillText('견적일자: ' + q.date + '   유효기한: ' + (q.validUntil || ''), pad, 168);
+      g.fillText('아래와 같이 견적합니다.', pad, 196);
+
+      var sx = 500;
+      g.font = 'bold 15px ' + font;
+      g.fillText(s.companyName + '   대표 ' + s.ceo, sx, 108);
+      if (stamp) g.drawImage(stamp, W - pad - 52, 82, 52, 52);
+      g.font = '13px ' + font;
+      g.fillText('사업자 ' + s.bizNo, sx, 134);
+      g.fillText(fit(g, s.address, W - pad - sx), sx, 156);
+      g.fillText('전화 ' + s.phone + (s.fax ? '  팩스 ' + s.fax : ''), sx, 178);
+
+      g.lineWidth = 2; g.strokeStyle = '#111';
+      g.strokeRect(pad, 222, W - pad * 2, 44);
+      g.font = 'bold 17px ' + font;
+      g.fillText('합계금액', pad + 14, 244);
+      g.textAlign = 'right';
+      g.fillText('일금 ' + C.toKoreanMoney(calc.total) + '원정 (₩' + C.fmt(calc.total) + ')', W - pad - 14, 244);
+
+      var cols = [
+        { k: 'No', w: 40, a: 'center' }, { k: '품명', w: 220, a: 'left' }, { k: '규격', w: 150, a: 'left' },
+        { k: '수량', w: 70, a: 'right' }, { k: '계산수량', w: 110, a: 'right' }, { k: '단가', w: 90, a: 'right' }, { k: '금액', w: 148, a: 'right' }
+      ];
+      var y = 290;
+      g.lineWidth = 1; g.strokeStyle = '#777';
+      function drawRow(cells, bold, bg) {
+        var x = pad;
+        if (bg) { g.fillStyle = bg; g.fillRect(pad, y, W - pad * 2, rowH); g.fillStyle = '#111'; }
+        g.font = (bold ? 'bold ' : '') + '13px ' + font;
+        cols.forEach(function (c, i) {
+          g.strokeRect(x, y, c.w, rowH);
+          var txt = cells[i] == null ? '' : String(cells[i]);
+          g.textAlign = c.a;
+          var tx = c.a === 'left' ? x + 6 : c.a === 'right' ? x + c.w - 6 : x + c.w / 2;
+          g.fillText(fit(g, txt, c.w - 10), tx, y + rowH / 2);
+          x += c.w;
+        });
+        y += rowH;
+      }
+      drawRow(cols.map(function (c) { return c.k; }), true, '#f0f0f0');
+      q.items.forEach(function (it, i) {
+        var line = calc.lines[i];
+        var name = it.name + (C.num(it.discount) ? ' (할인 ' + it.discount + '%)' : '');
+        drawRow([i + 1, name, spec(it), C.fmt(it.qty, it.qty % 1 ? 2 : 0), billLabel(it, line), C.fmt(it.price), C.fmt(line.amount)]);
+      });
+      extras.forEach(function (e) { drawRow(['', e[0], '', '', '', '', C.fmt(e[1])]); });
+      [['공급가액', calc.supply], ['부가세', calc.vat], ['합계', calc.total]].forEach(function (r, i) {
+        g.font = 'bold 14px ' + font; g.textAlign = 'right';
+        g.fillText(r[0], W - pad - 160, y + rowH / 2);
+        g.fillText(C.fmt(r[1]) + '원', W - pad - 6, y + rowH / 2);
+        if (i === 2) { g.fillRect(W - pad - 300, y + rowH - 2, 300, 1.5); }
+        y += rowH;
+      });
+      y += 16;
+      g.textAlign = 'left'; g.font = '13px ' + font;
+      if (s.bank) { g.font = 'bold 13px ' + font; g.fillText('입금계좌  ' + s.bank, pad, y); y += 26; g.font = '13px ' + font; }
+      noteLines.forEach(function (l) { g.fillText(fit(g, l, W - pad * 2), pad, y); y += 20; });
+      /* 아래 남는 여백 잘라내기 */
+      var finalH = Math.min(H, Math.ceil(y + 24));
+      var out = document.createElement('canvas');
+      out.width = W * scale; out.height = finalH * scale;
+      out.getContext('2d').drawImage(cv, 0, 0);
+      return out;
+    });
+  }
+
+  function fit(g, txt, maxW) {
+    txt = String(txt || '');
+    if (g.measureText(txt).width <= maxW) return txt;
+    while (txt.length > 1 && g.measureText(txt + '…').width > maxW) txt = txt.slice(0, -1);
+    return txt + '…';
+  }
+
+  /* ---------- CSV ---------- */
+  function toCSV(rows) {
+    return '﻿' + rows.map(function (r) {
+      return r.map(function (c) {
+        var s = c == null ? '' : String(c);
+        return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(',');
+    }).join('\r\n');
+  }
+
+  function parseCSV(text) {
+    text = text.replace(/^﻿/, '');
+    var rows = [], row = [], field = '', inQ = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false;
+        } else field += ch;
+      } else if (ch === '"') inQ = true;
+      else if (ch === ',') { row.push(field); field = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(field); field = '';
+        if (row.some(function (c) { return c.trim() !== ''; })) rows.push(row);
+        row = [];
+      } else field += ch;
+    }
+    row.push(field);
+    if (row.some(function (c) { return c.trim() !== ''; })) rows.push(row);
+    return rows;
+  }
+
+  function readFile(file, asDataUrl) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = reject;
+      if (asDataUrl) r.readAsDataURL(file); else r.readAsText(file, 'utf-8');
+    });
+  }
+
+  function pickFile(accept) {
+    return new Promise(function (resolve) {
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = accept;
+      inp.onchange = function () { resolve(inp.files[0] || null); };
+      inp.click();
+    });
+  }
+
+  /* ---------- 품목·단가 ---------- */
+  var pFilter = { text: '', type: '', inactive: false };
+  var PRODUCT_COLS = ['품목코드', '수종', '종류', '품명', '두께', '폭', '길이', '단위', '매입가', '판매가'];
+
+  function renderProducts() {
+    var admin = isAdmin();
+    var types = Array.from(new Set(D.products.map(function (p) { return p.type; }).filter(Boolean)));
+    view.innerHTML =
+      '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">품목·단가</h1><span class="spacer"></span>' +
+      (admin
+        ? '<button class="btn" id="pImport">엑셀(CSV) 가져오기</button><button class="btn" id="pBulk">단가 일괄 조정</button><button class="btn primary" id="pAdd">+ 품목 추가</button>'
+        : '<span class="small muted">단가 수정·추가는 관리자 모드에서 할 수 있습니다.</span>') +
+      '<button class="btn" id="pExport">엑셀(CSV) 내보내기</button></div>' +
+      '<div class="card row">' +
+      '<label class="f grow">검색 (코드·품명·수종)<input id="pText" value="' + esc(pFilter.text) + '"></label>' +
+      '<label class="f">종류<select id="pType"><option value="">전체</option>' + types.map(function (t) {
+        return '<option' + (pFilter.type === t ? ' selected' : '') + '>' + esc(t) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pInactive"' + (pFilter.inactive ? ' checked' : '') + '>사용 안 함 포함</label>' +
+      '</div><div id="pList"></div>';
+
+    function list() {
+      var t = pFilter.text.trim().toLowerCase();
+      return D.products.filter(function (p) {
+        if (!pFilter.inactive && p.active === false) return false;
+        if (pFilter.type && p.type !== pFilter.type) return false;
+        if (t && [p.code, p.name, p.species, p.type].join(' ').toLowerCase().indexOf(t) < 0) return false;
+        return true;
+      }).sort(function (a, b) { return String(a.code).localeCompare(String(b.code)); });
+    }
+    function draw() {
+      var opt = S.calcOpt();
+      var rows = list().map(function (p) {
+        var jae = C.jaePerPiece(p.t, p.w, p.l, opt.divisor);
+        var mr = p.price ? (p.price - p.cost) / p.price : 0;
+        return '<tr data-id="' + p.id + '"' + (p.active === false ? ' style="opacity:.5"' : '') + '>' +
+          '<td>' + esc(p.code) + '</td><td>' + esc(p.species) + '</td><td>' + esc(p.type) + '</td><td><b>' + esc(p.name) + '</b></td>' +
+          '<td class="nowrap">' + esc(spec(p)) + '</td><td>' + esc(p.unit) + '</td>' +
+          '<td class="num">' + (jae ? C.fmt(jae, 2) : '') + '</td>' +
+          '<td class="num admin-only">' + C.fmt(p.cost) + '</td>' +
+          '<td class="num"><b>' + C.fmt(p.price) + '</b> <span class="small muted">/' + esc(p.unit) + '</span></td>' +
+          '<td class="num admin-only">' + (p.price ? pct(mr) : '') + '</td>' +
+          '<td class="small muted nowrap">' + esc(p.updatedAt || '') + '</td>' +
+          (admin ? '<td><button class="btn sm" data-act="edit">수정</button></td>' : '') +
+          '</tr>';
+      }).join('');
+      $('#pList').innerHTML = '<div class="table-wrap"><table class="t"><thead><tr>' +
+        '<th>코드</th><th>수종</th><th>종류</th><th>품명</th><th>규격</th><th>단위</th><th class="num">1개당 재수</th>' +
+        '<th class="num admin-only">매입가</th><th class="num">판매가</th><th class="num admin-only">마진율</th><th>수정일</th>' + (admin ? '<th></th>' : '') +
+        '</tr></thead><tbody>' + (rows || '<tr><td colspan="12" class="muted">품목이 없습니다.</td></tr>') + '</tbody></table></div>';
+      $all('button[data-act=edit]', $('#pList')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          productDialog(D.products.find(function (p) { return p.id === b.closest('tr').dataset.id; }), draw);
+        });
+      });
+    }
+    $('#pText').addEventListener('input', function (e) { pFilter.text = e.target.value; draw(); });
+    $('#pType').addEventListener('change', function (e) { pFilter.type = e.target.value; draw(); });
+    $('#pInactive').addEventListener('change', function (e) { pFilter.inactive = e.target.checked; draw(); });
+    $('#pExport').addEventListener('click', function () {
+      var rows = [admin ? PRODUCT_COLS : PRODUCT_COLS.filter(function (c) { return c !== '매입가'; })];
+      D.products.forEach(function (p) {
+        var r = [p.code, p.species, p.type, p.name, p.t, p.w, p.l, p.unit, p.cost, p.price];
+        if (!admin) r.splice(8, 1);
+        rows.push(r);
+      });
+      download('단가표_' + S.today() + '.csv', toCSV(rows), 'text/csv;charset=utf-8');
+    });
+    if (admin) {
+      $('#pAdd').addEventListener('click', function () { productDialog(null, draw); });
+      $('#pBulk').addEventListener('click', function () { bulkDialog(draw); });
+      $('#pImport').addEventListener('click', function () { importProducts(draw); });
+    }
+    draw();
+  }
+
+  function recordPrice(p, field, before, after, reason) {
+    if (C.num(before) === C.num(after)) return;
+    D.priceHistory.push({ id: S.uid(), productId: p.id, field: field, before: C.num(before), after: C.num(after), date: S.today(), reason: reason || '' });
+  }
+
+  function dialog(html, onSubmit, onReady) {
+    var dlg = document.createElement('dialog');
+    dlg.innerHTML = '<form method="dialog">' + html + '</form>';
+    document.body.appendChild(dlg);
+    var form = $('form', dlg);
+    form.addEventListener('submit', function (e) {
+      var btn = e.submitter;
+      if (btn && btn.value === 'cancel') return;
+      if (btn && btn.value === 'extra') return;
+      e.preventDefault();
+      if (onSubmit(form) !== false) dlg.close();
+    });
+    dlg.addEventListener('close', function () { dlg.remove(); });
+    if (onReady) onReady(form, dlg);
+    dlg.showModal();
+    return dlg;
+  }
+
+  function productDialog(p, done) {
+    var isNew = !p;
+    var x = p || { code: nextCode('P', D.products), species: '', type: '', name: '', t: '', w: '', l: '', unit: '재', cost: '', price: '', active: true };
+    var hist = isNew ? [] : D.priceHistory.filter(function (h) { return h.productId === x.id; }).slice(-6).reverse();
+    dialog(
+      '<h2 style="margin-top:0">' + (isNew ? '품목 추가' : '품목 수정') + '</h2>' +
+      '<div class="grid2">' +
+      '<label class="f">품목코드<input name="code" required value="' + v(x.code) + '"></label>' +
+      '<label class="f">품명<input name="name" required value="' + v(x.name) + '"></label>' +
+      '<label class="f">수종<input name="species" value="' + v(x.species) + '" placeholder="예: 소나무, SPF"></label>' +
+      '<label class="f">종류<input name="type" value="' + v(x.type) + '" placeholder="예: 각재, 판재, 합판"></label>' +
+      '<label class="f">두께(mm)<input name="t" type="number" step="any" min="0" value="' + v(x.t) + '"></label>' +
+      '<label class="f">폭(mm)<input name="w" type="number" step="any" min="0" value="' + v(x.w) + '"></label>' +
+      '<label class="f">길이(m)<input name="l" type="number" step="any" min="0" value="' + v(x.l) + '"></label>' +
+      '<label class="f">판매 단위<select name="unit">' + C.UNITS.map(function (u) { return '<option' + (u === x.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">매입가 (단위당 원)<input name="cost" type="number" step="any" min="0" value="' + v(x.cost) + '"></label>' +
+      '<label class="f">판매가 (단위당 원)<input name="price" type="number" step="any" min="0" required value="' + v(x.price) + '"></label>' +
+      '</div>' +
+      '<label class="small" style="display:flex;gap:6px;align-items:center;margin-top:12px"><input type="checkbox" name="active"' + (x.active !== false ? ' checked' : '') + '>견적에서 사용</label>' +
+      (hist.length ? '<p class="small muted" style="margin-bottom:0">최근 단가 변경: ' + hist.map(function (h) {
+        return h.date + ' ' + (h.field === 'price' ? '판매가' : '매입가') + ' ' + C.fmt(h.before) + '→' + C.fmt(h.after);
+      }).join(' · ') + '</p>' : '') +
+      '<div class="actions">' + (isNew ? '' : '<button class="btn danger" value="extra" data-del="1">삭제</button><span class="spacer"></span>') +
+      '<button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">저장</button></div>',
+      function (f) {
+        var code = f.code.value.trim();
+        if (D.products.some(function (o) { return o.code === code && o !== p; })) { uiAlert('이미 있는 품목코드입니다.'); return false; }
+        var n = {
+          code: code, name: f.name.value.trim(), species: f.species.value.trim(), type: f.type.value.trim(),
+          t: C.num(f.t.value), w: C.num(f.w.value), l: C.num(f.l.value), unit: f.unit.value,
+          cost: C.num(f.cost.value), price: C.num(f.price.value), active: f.active.checked, updatedAt: S.today()
+        };
+        if ((n.unit === '재' || n.unit === 'm³') && !(n.t && n.w && n.l)) { uiAlert(n.unit + ' 단위는 두께·폭·길이가 모두 필요합니다.'); return false; }
+        if (isNew) { n.id = S.uid(); D.products.push(n); }
+        else {
+          recordPrice(p, 'price', p.price, n.price, '직접 수정');
+          recordPrice(p, 'cost', p.cost, n.cost, '직접 수정');
+          Object.assign(p, n);
+        }
+        S.save(); toast('저장했습니다'); done();
+      },
+      function (form, dlg) {
+        var del = $('[data-del]', form);
+        if (del) del.addEventListener('click', function (e) {
+          e.preventDefault();
+          var used = D.quotes.some(function (q) { return q.items.some(function (i) { return i.productId === p.id; }); });
+          uiConfirm(used ? '이 품목은 지난 견적에 쓰였습니다. 삭제 대신 "견적에서 사용"을 끄는 것을 권합니다. 그래도 삭제할까요?' : p.name + ' 품목을 삭제할까요?', '삭제', true).then(function (ok) {
+            if (!ok) return;
+            D.products = D.products.filter(function (o) { return o !== p; });
+            S.save(); dlg.close(); toast('삭제했습니다'); done();
+          });
+        });
+      }
+    );
+  }
+
+  function nextCode(prefix, list) {
+    var max = 0;
+    list.forEach(function (x) {
+      var m = String(x.code || '').match(new RegExp('^' + prefix + '(\\d+)$'));
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+    return prefix + String(max + 1).padStart(3, '0');
+  }
+
+  function bulkDialog(done) {
+    var types = Array.from(new Set(D.products.map(function (p) { return p.type; }).filter(Boolean)));
+    var species = Array.from(new Set(D.products.map(function (p) { return p.species; }).filter(Boolean)));
+    function targets(f) {
+      return D.products.filter(function (p) {
+        return (!f.type.value || p.type === f.type.value) && (!f.species.value || p.species === f.species.value) && p.active !== false;
+      });
+    }
+    dialog(
+      '<h2 style="margin-top:0">단가 일괄 조정</h2>' +
+      '<p class="small muted">시세가 바뀌었을 때 조건에 맞는 품목의 단가를 한 번에 올리거나 내립니다. 변경 내역은 품목별로 기록됩니다.</p>' +
+      '<div class="grid2">' +
+      '<label class="f">종류<select name="type"><option value="">전체</option>' + types.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">수종<select name="species"><option value="">전체</option>' + species.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">조정 항목<select name="field"><option value="price">판매가</option><option value="cost">매입가</option><option value="both">둘 다</option></select></label>' +
+      '<label class="f">조정 비율 (%) · 인하는 음수<input name="pct" type="number" step="any" required placeholder="예: 5 또는 -3"></label>' +
+      '<label class="f">반올림 단위<select name="unit"><option value="10">10원</option><option value="100" selected>100원</option><option value="1000">1,000원</option></select></label>' +
+      '</div><p class="small" id="bulkCount" style="margin-bottom:0"></p>' +
+      '<div class="actions"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">적용</button></div>',
+      function (f) {
+        var r = C.num(f.pct.value);
+        if (!r) { uiAlert('조정 비율을 입력하세요.'); return false; }
+        var list = targets(f);
+        uiConfirm(list.length + '개 품목의 단가를 ' + (r > 0 ? '+' : '') + r + '% 조정할까요?', '적용').then(function (ok) {
+          if (!ok) return;
+          var unit = Number(f.unit.value);
+          var fields = f.field.value === 'both' ? ['price', 'cost'] : [f.field.value];
+          list.forEach(function (p) {
+            fields.forEach(function (k) {
+              var nv = C.roundMoney(p[k] * (1 + r / 100), unit, 'round');
+              recordPrice(p, k, p[k], nv, '일괄 ' + (r > 0 ? '+' : '') + r + '%');
+              p[k] = nv;
+            });
+            p.updatedAt = S.today();
+          });
+          S.save(); f.closest('dialog').close(); toast(list.length + '개 품목 단가를 조정했습니다'); done();
+        });
+        return false;
+      },
+      function (form) {
+        function upd() { $('#bulkCount', form).textContent = '대상 품목: ' + targets(form).length + '개'; }
+        form.type.addEventListener('change', upd); form.species.addEventListener('change', upd); upd();
+      }
+    );
+  }
+
+  function importProducts(done) {
+    pickFile('.csv,text/csv').then(function (file) {
+      if (!file) return;
+      return readFile(file).then(function (text) {
+        var rows = parseCSV(text);
+        if (rows.length < 2) { uiAlert('내용이 없는 파일입니다.'); return; }
+        var head = rows[0].map(function (h) { return h.trim(); });
+        var idx = {};
+        PRODUCT_COLS.forEach(function (c) { idx[c] = head.indexOf(c); });
+        if (idx['품명'] < 0 || idx['판매가'] < 0) {
+          uiAlert('첫 줄(제목 줄)에 최소한 "품명"과 "판매가" 열이 있어야 합니다.\n사용할 수 있는 열: ' + PRODUCT_COLS.join(', ') +
+            '\n\n엑셀에서 [다른 이름으로 저장] → "CSV UTF-8(쉼표로 분리)"로 저장한 파일을 선택하세요.');
+          return;
+        }
+        var added = 0, updated = 0, skipped = 0;
+        rows.slice(1).forEach(function (r) {
+          function get(c) { return idx[c] >= 0 ? (r[idx[c]] || '').trim() : ''; }
+          var name = get('품명');
+          if (!name) { skipped++; return; }
+          var unit = get('단위') || '재';
+          if (unit === 'm3' || unit === '루베') unit = 'm³';
+          if (C.UNITS.indexOf(unit) < 0) unit = '개';
+          var code = get('품목코드');
+          var n = {
+            species: get('수종'), type: get('종류'), name: name, t: C.num(get('두께')), w: C.num(get('폭')), l: C.num(get('길이')),
+            unit: unit, price: C.num(get('판매가')), updatedAt: S.today()
+          };
+          if (idx['매입가'] >= 0) n.cost = C.num(get('매입가'));
+          var ex = code ? D.products.find(function (p) { return p.code === code; }) : null;
+          if (ex) {
+            recordPrice(ex, 'price', ex.price, n.price, '엑셀 가져오기');
+            if (n.cost != null) recordPrice(ex, 'cost', ex.cost, n.cost, '엑셀 가져오기');
+            Object.assign(ex, n); updated++;
+          } else {
+            n.id = S.uid(); n.code = code || nextCode('P', D.products); n.active = true;
+            if (n.cost == null) n.cost = 0;
+            D.products.push(n); added++;
+          }
+        });
+        S.save();
+        uiAlert('가져오기 완료\n새 품목 ' + added + '개 · 갱신 ' + updated + '개' + (skipped ? ' · 품명 없어 건너뜀 ' + skipped + '줄' : ''));
+        done();
+      });
+    });
+  }
+
+  /* ---------- 거래처 ---------- */
+  function renderCustomers() {
+    var cText = '';
+    view.innerHTML =
+      '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">거래처</h1><span class="spacer"></span>' +
+      '<button class="btn primary" id="cAdd">+ 거래처 추가</button></div>' +
+      '<div class="card row"><label class="f grow">검색 (상호·담당자·연락처)<input id="cText"></label>' +
+      '<div class="small muted">등급별 기본 할인율: ' + Object.keys(D.settings.grades).map(function (g) { return g + ' ' + D.settings.grades[g] + '%'; }).join(' · ') +
+      ' <a href="#config">변경</a></div></div><div id="cList"></div>';
+    function draw() {
+      var t = cText.trim().toLowerCase();
+      var rows = D.customers.filter(function (c) {
+        return !t || [c.code, c.name, c.person, c.phone].join(' ').toLowerCase().indexOf(t) >= 0;
+      }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (c) {
+        var qs = D.quotes.filter(function (q) { return q.customerId === c.id || q.customerName === c.name; });
+        return '<tr data-id="' + c.id + '"><td>' + esc(c.code) + '</td><td><b>' + esc(c.name) + '</b></td><td>' + esc(c.person) + '</td>' +
+          '<td class="nowrap">' + esc(c.phone) + '</td><td>' + esc(c.bizNo) + '</td><td>' + esc(c.grade) + '</td>' +
+          '<td class="num">' + S.customerDiscount(c) + '%' + (c.discount !== '' && c.discount != null ? ' <span class="small muted">(개별)</span>' : '') + '</td>' +
+          '<td class="num">' + (qs.length ? '<a href="#quotes-c-' + c.id + '">' + qs.length + '건</a>' : '0건') + '</td>' +
+          '<td class="small">' + esc(c.memo) + '</td>' +
+          '<td class="nowrap"><a class="btn sm" href="#new-c-' + c.id + '">견적 작성</a> <button class="btn sm" data-act="edit">수정</button></td></tr>';
+      }).join('');
+      $('#cList').innerHTML = '<div class="table-wrap"><table class="t"><thead><tr><th>코드</th><th>상호</th><th>담당자</th><th>연락처</th><th>사업자번호</th><th>등급</th><th class="num">할인율</th><th class="num">견적</th><th>메모</th><th></th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="10" class="muted">거래처가 없습니다.</td></tr>') + '</tbody></table></div>';
+      $all('button[data-act=edit]', $('#cList')).forEach(function (b) {
+        b.addEventListener('click', function () { customerDialog(findCustomer(b.closest('tr').dataset.id), draw); });
+      });
+    }
+    $('#cText').addEventListener('input', function (e) { cText = e.target.value; draw(); });
+    $('#cAdd').addEventListener('click', function () { customerDialog(null, draw); });
+    draw();
+  }
+
+  function customerDialog(c, done) {
+    var isNew = !c;
+    var x = c || { code: nextCode('C', D.customers), name: '', person: '', phone: '', bizNo: '', grade: '소매', discount: '', memo: '' };
+    dialog(
+      '<h2 style="margin-top:0">' + (isNew ? '거래처 추가' : '거래처 수정') + '</h2><div class="grid2">' +
+      '<label class="f">거래처코드<input name="code" required value="' + v(x.code) + '"></label>' +
+      '<label class="f">상호<input name="name" required value="' + v(x.name) + '"></label>' +
+      '<label class="f">담당자<input name="person" value="' + v(x.person) + '"></label>' +
+      '<label class="f">연락처<input name="phone" value="' + v(x.phone) + '"></label>' +
+      '<label class="f">사업자번호<input name="bizNo" value="' + v(x.bizNo) + '"></label>' +
+      '<label class="f">등급<select name="grade">' + Object.keys(D.settings.grades).map(function (g) {
+        return '<option value="' + esc(g) + '"' + (g === x.grade ? ' selected' : '') + '>' + esc(g) + ' (' + D.settings.grades[g] + '%)</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">개별 할인율 % (비우면 등급 기본값)<input name="discount" type="number" step="any" min="0" max="100" value="' + v(x.discount) + '"></label>' +
+      '<label class="f">메모<input name="memo" value="' + v(x.memo) + '"></label>' +
+      '</div><div class="actions">' + (isNew ? '' : '<button class="btn danger" value="extra" data-del="1">삭제</button><span class="spacer"></span>') +
+      '<button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">저장</button></div>',
+      function (f) {
+        var name = f.name.value.trim();
+        if (D.customers.some(function (o) { return o.name === name && o !== c; })) { uiAlert('같은 상호의 거래처가 이미 있습니다.'); return false; }
+        var n = {
+          code: f.code.value.trim(), name: name, person: f.person.value.trim(), phone: f.phone.value.trim(), bizNo: f.bizNo.value.trim(),
+          grade: f.grade.value, discount: f.discount.value === '' ? '' : C.num(f.discount.value), memo: f.memo.value.trim()
+        };
+        if (isNew) { n.id = S.uid(); D.customers.push(n); } else Object.assign(c, n);
+        S.save(); toast('저장했습니다'); done();
+      },
+      function (form, dlg) {
+        var del = $('[data-del]', form);
+        if (del) del.addEventListener('click', function (e) {
+          e.preventDefault();
+          uiConfirm(c.name + ' 거래처를 삭제할까요? (지난 견적은 그대로 남습니다)', '삭제', true).then(function (ok) {
+            if (!ok) return;
+            D.customers = D.customers.filter(function (o) { return o !== c; });
+            S.save(); dlg.close(); toast('삭제했습니다'); done();
+          });
+        });
+      }
+    );
+  }
+
+  /* ---------- 설정 ---------- */
+  function resizeImage(dataUrl, max) {
+    return loadImg(dataUrl).then(function (img) {
+      if (!img) return '';
+      var r = Math.min(1, max / Math.max(img.width, img.height));
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * r); cv.height = Math.round(img.height * r);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      return cv.toDataURL('image/png');
+    });
+  }
+
+  function renderSettings() {
+    var s = D.settings;
+    var locked = s.adminPin && !isAdmin();
+    var grades = Object.keys(s.grades);
+    view.innerHTML =
+      '<h1>설정</h1>' +
+      (locked ? '<div class="card" style="border-color:var(--warn)">설정 변경은 관리자 모드에서만 할 수 있습니다.</div>' : '') +
+      '<form id="sForm"><fieldset ' + (locked ? 'disabled' : '') + ' style="border:none;padding:0;margin:0">' +
+      '<div class="card"><h2 style="margin-top:0">회사 정보 (견적서에 인쇄)</h2><div class="row">' +
+      '<label class="f grow">상호<input name="companyName" value="' + v(s.companyName) + '"></label>' +
+      '<label class="f">대표자<input name="ceo" value="' + v(s.ceo) + '"></label>' +
+      '<label class="f">사업자등록번호<input name="bizNo" value="' + v(s.bizNo) + '"></label></div>' +
+      '<div class="row" style="margin-top:10px"><label class="f grow">주소<input name="address" value="' + v(s.address) + '"></label>' +
+      '<label class="f">전화<input name="phone" value="' + v(s.phone) + '"></label>' +
+      '<label class="f">팩스<input name="fax" value="' + v(s.fax) + '"></label></div>' +
+      '<div class="row" style="margin-top:10px"><label class="f grow">입금계좌<input name="bank" value="' + v(s.bank) + '"></label></div>' +
+      '<div class="row" style="margin-top:14px">' +
+      imgField('logo', '로고', s.logo) + imgField('stamp', '직인(도장)', s.stamp) +
+      '</div></div>' +
+      '<div class="card"><h2 style="margin-top:0">계산 규칙</h2><div class="row">' +
+      '<label class="f">재수 나누기 값<input name="divisor" type="number" step="any" min="1" value="' + v(s.divisor) + '"></label>' +
+      '<label class="f">금액 끝자리 단위<select name="roundUnit">' + [1, 10, 100, 1000].map(function (u) {
+        return '<option value="' + u + '"' + (Number(s.roundUnit) === u ? ' selected' : '') + '>' + C.fmt(u) + '원</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">처리 방식<select name="roundMode">' + [['floor', '절사(버림)'], ['round', '반올림'], ['ceil', '올림']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (s.roundMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">부가세 기본값<select name="vatMode">' + [['separate', '별도'], ['included', '포함'], ['none', '미적용']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (s.vatMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="f">견적 유효기간(일)<input name="validDays" type="number" min="1" value="' + v(s.validDays) + '"></label>' +
+      '</div><p class="small muted">재수 = 두께(mm) × 폭(mm) × 길이(m) ÷ ' + C.fmt(s.divisor) + ' × 수량. 금액은 줄마다 위 끝자리 규칙으로 정리됩니다.</p>' +
+      '<h2>거래처 등급별 기본 할인율</h2><div class="row">' + grades.map(function (g) {
+        return '<label class="f">' + esc(g) + ' (%)<input name="grade_' + esc(g) + '" type="number" step="any" min="0" max="100" value="' + v(s.grades[g]) + '"></label>';
+      }).join('') + '</div>' +
+      '<label class="f" style="margin-top:14px">견적서 기본 비고<textarea name="notes" rows="3">' + esc(s.notes) + '</textarea></label>' +
+      '</div>' +
+      '<div class="card"><h2 style="margin-top:0">관리자 PIN</h2>' +
+      '<p class="small muted">PIN을 정하면 관리자 모드(매입가·마진 보기, 단가 수정, 설정 변경)로 바꿀 때 PIN을 물어봅니다. 직원이 매입가를 실수로 보지 않게 하는 용도이며, 강한 보안 장치는 아닙니다.</p>' +
+      '<label class="f" style="max-width:220px">PIN (비우면 사용 안 함)<input name="adminPin" type="password" autocomplete="new-password" value="' + v(s.adminPin) + '"></label></div>' +
+      '<div class="row" style="justify-content:flex-end;margin-bottom:24px"><button class="btn primary" type="submit">설정 저장</button></div>' +
+      '</fieldset></form>' +
+      '<div class="card"><h2 style="margin-top:0">백업과 복원</h2>' +
+      '<p class="small muted">' + (S.mode === 'db'
+        ? '모든 데이터는 온라인(Claude)에 저장되어 PC·태블릿·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.'
+        : '모든 데이터는 이 컴퓨터의 이 브라우저 안에만 저장됩니다. 브라우저 기록을 지우거나 다른 PC를 쓰면 보이지 않으니, 일주일에 한 번 이상 백업 파일을 내려받아 USB나 클라우드에 보관하세요.') + '</p>' +
+      '<div class="row"><button class="btn primary" id="bExport">백업 파일 내려받기</button>' +
+      '<button class="btn" id="bImport"' + (locked ? ' disabled' : '') + '>백업 파일로 복원</button>' +
+      '<span class="spacer"></span><button class="btn danger" id="bReset"' + (locked ? ' disabled' : '') + '>예시 데이터로 초기화</button></div>' +
+      '<p class="small muted" style="margin-bottom:0">현재: 품목 ' + D.products.length + '개 · 거래처 ' + D.customers.length + '곳 · 견적 ' + D.quotes.length + '건</p></div>';
+
+    var pending = { logo: s.logo, stamp: s.stamp };
+    ['logo', 'stamp'].forEach(function (k) {
+      var inp = $('#img_' + k);
+      inp.addEventListener('change', function () {
+        var f = inp.files[0];
+        if (!f) return;
+        readFile(f, true).then(function (d) { return resizeImage(d, 300); }).then(function (d) {
+          pending[k] = d; $('#prev_' + k).innerHTML = '<img src="' + d + '" style="max-height:60px;max-width:160px">';
+        });
+      });
+      $('#clr_' + k).addEventListener('click', function () { pending[k] = ''; $('#prev_' + k).innerHTML = '<span class="small muted">없음</span>'; });
+    });
+
+    $('#sForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target;
+      ['companyName', 'ceo', 'bizNo', 'address', 'phone', 'fax', 'bank', 'notes', 'adminPin', 'roundMode', 'vatMode'].forEach(function (k) { s[k] = f[k].value; });
+      s.divisor = C.num(f.divisor.value) || 3240;
+      s.roundUnit = Number(f.roundUnit.value);
+      s.validDays = Number(f.validDays.value) || 7;
+      grades.forEach(function (g) { s.grades[g] = C.num(f['grade_' + g].value); });
+      s.logo = pending.logo; s.stamp = pending.stamp;
+      if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
+    });
+    $('#bExport').addEventListener('click', function () {
+      download('근우드견적_백업_' + S.today().replace(/-/g, '') + '.json', JSON.stringify(D, null, 1), 'application/json')
+        .then(function (ok) { if (ok) toast('백업 파일을 저장했습니다'); });
+    });
+    $('#bImport').addEventListener('click', function () {
+      pickFile('.json,application/json').then(function (file) {
+        if (!file) return;
+        readFile(file).then(function (text) {
+          var obj;
+          try { obj = JSON.parse(text); } catch (err) { uiAlert('백업 파일을 읽을 수 없습니다.'); return; }
+          if (!obj || !Array.isArray(obj.products) || !Array.isArray(obj.quotes)) { uiAlert('이 프로그램의 백업 파일이 아닙니다.'); return; }
+          uiConfirm('지금 데이터를 모두 지우고 백업 파일(품목 ' + obj.products.length + '개, 견적 ' + obj.quotes.length + '건)로 바꿀까요?', '복원', true).then(function (ok) {
+            if (!ok) return;
+            D = S.replaceAll(obj); toast('복원했습니다'); route();
+          });
+        });
+      });
+    });
+    $('#bReset').addEventListener('click', function () {
+      uiConfirm('모든 품목·거래처·견적을 지우고 예시 데이터로 되돌릴까요? 되돌릴 수 없습니다. 먼저 백업하세요.', '초기화', true).then(function (ok) {
+        if (!ok) return;
+        D = S.reset(); sDel('wq.admin'); applyMode(); toast('초기화했습니다'); route();
+      });
+    });
+  }
+
+  function imgField(k, label, src) {
+    return '<div class="f" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--quiet)">' + label +
+      '<div id="prev_' + k + '">' + (src ? '<img src="' + src + '" style="max-height:60px;max-width:160px">' : '<span class="small muted">없음</span>') + '</div>' +
+      '<div class="row"><input type="file" accept="image/*" id="img_' + k + '" style="max-width:220px"><button type="button" class="btn sm" id="clr_' + k + '">지우기</button></div></div>';
+  }
+
+  /* ---------- 시작 ---------- */
+  var syncEl = $('#syncState');
+  function setSync(state) {
+    if (!syncEl) return;
+    var map = {
+      local: ['이 PC에 저장', 'local'], saving: ['저장 중…', 'saving'], saved: ['온라인 저장됨', 'ok'],
+      failed: ['저장 실패', 'bad'], offline: ['온라인 연결 안 됨 · 이 기기에만 저장', 'bad']
+    };
+    var m = map[state] || map.local;
+    syncEl.textContent = m[0];
+    syncEl.className = 'sync sync-' + m[1];
+  }
+  S.on('status', setSync);
+  S.on('error', function (msg) { uiAlert(msg); });
+  S.on('change', function () {
+    /* 다른 기기에서 바뀐 내용: 입력 중이 아닐 때만 화면을 다시 그림 */
+    if (current === 'quote' || document.querySelector('dialog[open]')) return;
+    route(true);
+  });
+  view.innerHTML = '<div class="card muted">데이터를 불러오는 중…</div>';
+  S.init().then(function (data) {
+    D = data;
+    applyMode();
+    route();
+    if (S.onlineProblem === 'signin') uiAlert('온라인 저장소에 연결하지 못했습니다. claude.ai에 로그인한 상태로 열어야 견적이 온라인에 저장됩니다. 지금은 이 기기에만 저장됩니다.');
+  });
+})();
