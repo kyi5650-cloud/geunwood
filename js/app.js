@@ -484,7 +484,7 @@
       '<td class="c-name"><input data-k="name" autocomplete="off" value="' + v(it.name) + '" placeholder="품목 검색 또는 직접 입력"></td>' +
       '<td class="c-dim"><input class="n" data-k="t" type="number" step="any" min="0" value="' + v(it.t) + '"></td>' +
       '<td class="c-dim"><input class="n" data-k="w" type="number" step="any" min="0" value="' + v(it.w) + '"></td>' +
-      '<td class="c-dim"><input class="n" data-k="l" type="number" step="any" min="0" value="' + v(it.l) + '"></td>' +
+      '<td class="c-dim c-len"><input class="n" data-k="l" type="number" step="any" min="0" value="' + mmOf(it.l) + '"></td>' +
       '<td class="c-qty"><input class="n" data-k="qty" type="number" step="any" min="0" value="' + v(it.qty) + '"></td>' +
       '<td class="c-unit"><select data-k="unit">' + units + '</select></td>' +
       '<td class="calc" data-c="bill"></td>' +
@@ -513,7 +513,7 @@
       '<label class="f">상태<select id="eStatus">' + STATUSES.map(function (s) { return '<option' + (s === ed.status ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
       '</div><p class="small muted" id="custInfo" style="margin:10px 0 0">' + custInfo(cust) + '</p></div>' +
       '<div class="table-wrap" style="margin-bottom:10px"><table class="t items"><thead><tr>' +
-      '<th>No</th><th>품목</th><th class="num">두께(mm)</th><th class="num">폭(mm)</th><th class="num">길이(m)</th><th class="num">수량(개)</th><th>단위</th>' +
+      '<th>No</th><th>품목</th><th class="num">두께(mm)</th><th class="num">폭(mm)</th><th class="num">길이(mm)</th><th class="num">수량(개)</th><th>단위</th>' +
       '<th class="num">계산수량</th><th class="num">단가(원)</th><th class="num">할인%</th><th class="num">금액</th>' +
       '<th class="num admin-only">매입단가</th><th class="num admin-only">마진</th><th></th>' +
       '</tr></thead><tbody id="eRows">' + ed.items.map(rowHtml).join('') + '</tbody></table></div>' +
@@ -697,7 +697,7 @@
       var k = e.target.dataset.k;
       if (!k) return;
       var i = Number(e.target.closest('tr').dataset.i);
-      ed.items[i][k] = e.target.value;
+      ed.items[i][k] = k === 'l' ? mToStore(e.target.value) : e.target.value;   /* 길이는 mm로 입력, 저장은 m */
       if (k === 'name') {
         var p = matchProduct(e.target.value);
         if (p) { fillFromProduct(i, p); }
@@ -807,6 +807,10 @@
     if (!val) return null;
     return D.products.find(function (p) { return productLabel(p) === val; }) || null;
   }
+
+  /* 길이: 화면에는 mm(3600), 저장은 m(3.6) */
+  function mmOf(m) { var n = C.num(m); return n ? String(C.round(n * 1000, 3)) : ''; }
+  function mToStore(mm) { return String(mm).trim() === '' ? '' : C.num(mm) / 1000; }
 
   function fillFromProduct(i, p) {
     var it = ed.items[i];
@@ -1622,7 +1626,7 @@
       '<label class="f">종류<input name="type" value="' + v(x.type) + '" placeholder="예: 각재, 판재, 합판"></label>' +
       '<label class="f">두께(mm)<input name="t" type="number" step="any" min="0" value="' + v(x.t) + '"></label>' +
       '<label class="f">폭(mm)<input name="w" type="number" step="any" min="0" value="' + v(x.w) + '"></label>' +
-      '<label class="f">길이(m)<input name="l" type="number" step="any" min="0" value="' + v(x.l) + '"></label>' +
+      '<label class="f">길이(mm)<input name="l" type="number" step="any" min="0" value="' + mmOf(x.l) + '" placeholder="예: 3600"></label>' +
       '<label class="f">판매 단위<select name="unit">' + C.UNITS.map(function (u) { return '<option' + (u === x.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></label>' +
       '<label class="f">매입가 (단위당 원)<input name="cost" type="number" step="any" min="0" value="' + v(x.cost) + '"></label>' +
       '<label class="f">판매가 (단위당 원)<input name="price" type="number" step="any" min="0" required value="' + v(x.price) + '"></label>' +
@@ -1643,7 +1647,7 @@
         if (D.products.some(function (o) { return o.code === code && o !== p; })) { uiAlert('이미 있는 품목코드입니다.'); return false; }
         var n = {
           code: code, name: f.name.value.trim(), species: f.species.value.trim(), type: f.type.value.trim(),
-          t: C.num(f.t.value), w: C.num(f.w.value), l: C.num(f.l.value), unit: f.unit.value,
+          t: C.num(f.t.value), w: C.num(f.w.value), l: C.num(f.l.value) / 1000, unit: f.unit.value,
           cost: C.num(f.cost.value), price: C.num(f.price.value), active: f.active.checked, updatedAt: S.today()
         };
         if ((n.unit === '재' || n.unit === 'm³') && !(n.t && n.w && n.l)) { uiAlert(n.unit + ' 단위는 두께·폭·길이가 모두 필요합니다.'); return false; }
@@ -1657,7 +1661,7 @@
       },
       function (form, dlg) {
         var pdCalc = function () {
-          var opt = S.calcOpt(), per = C.jaePerPiece(form.t.value, form.w.value, form.l.value, opt.divisor), P = C.num($('#pdJaePrice', form).value);
+          var opt = S.calcOpt(), per = C.jaePerPiece(form.t.value, form.w.value, C.num(form.l.value) / 1000, opt.divisor), P = C.num($('#pdJaePrice', form).value);
           var unit = form.unit.value, out = $('#pdJaeOut', form);
           if (!per) { out.innerHTML = '<span class="muted">두께·폭·길이를 넣으면 1개 재수가 계산됩니다.</span>'; return null; }
           var price = unit === '재' ? P : unit === 'm³' ? null : C.round(per * P, 0);

@@ -145,6 +145,7 @@ table.items input.n { text-align: right; }
 table.items td.calc { text-align: right; white-space: nowrap; color: #4a3f33; padding-right: 8px; }
 table.items .c-name { min-width: 190px; }
 table.items .c-dim { width: 72px; }
+table.items .c-len { width: 82px; }
 table.items .c-qty { width: 72px; }
 table.items .c-unit { width: 70px; }
 table.items .c-price { width: 100px; }
