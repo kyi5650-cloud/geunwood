@@ -398,3 +398,6 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
   .jc-table input, .jc-table input.jc-name, .jc-table input.jc-price { width: 60%; }
   .jc-total { justify-content: flex-start; }
 }
+
+.jae-ex { margin: 8px 0 0; font-size: 13px; color: #4a3f33; }
+.jae-ex .jae-p { color: #b3412e; }

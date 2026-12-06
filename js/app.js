@@ -1908,8 +1908,8 @@
       '<div class="card"><h2 style="margin-top:0">계산 규칙</h2>' +
       '<div class="jae-box"><b>단가 계산 규칙</b>' +
       '<div class="jae-rule"><span>재적 = 길이(m) × 폭(m) × 두께(m) × 300 × 수량</span><span>공급가액 = 재적 × 단가(재당)</span><span>부가세 = 공급가액 × 10%</span></div>' +
-      '<p class="small muted" style="margin:6px 0 0">예) 3,600 × 100 × 100 (mm) 1개 → 3.6 × 0.1 × 0.1 × 300 = <b>10.8재</b> → × 4,000원 = <b>43,200원</b> + 부가세 4,320원</p>' +
-      '<label class="f" style="max-width:240px;margin-top:10px">기본 재당 단가(원)<input name="jaePrice" type="number" step="any" min="0" value="' + v(s.jaePrice || '') + '" placeholder="예: 4000"></label>' +
+      '<label class="f" style="max-width:260px;margin-top:10px">재당 단가 (1재당 원)<input name="jaePrice" type="number" step="any" min="0" value="' + v(s.jaePrice || '') + '" placeholder="예: 4000"></label>' +
+      '<p class="jae-ex" id="jaeEx"></p>' +
       '</div>' +
       '<div class="row">' +
       '<label class="f">금액 끝자리 단위<select name="roundUnit">' + [1, 10, 100, 1000].map(function (u) {
@@ -1976,6 +1976,16 @@
       $('#clr_' + k).addEventListener('click', function () { pending[k] = ''; $('#prev_' + k).innerHTML = '<span class="small muted">없음</span>'; });
     });
 
+    /* 예시 공식: 관리자가 넣은 재당 단가로 바로 계산해 보여 줌 */
+    function jaeExDraw() {
+      var P = C.num($('#sForm').jaePrice.value);
+      var supply = C.roundMoney(10.8 * P, s.roundUnit, s.roundMode), vat = Math.floor(supply * 0.1);
+      $('#jaeEx').innerHTML = '예) 3,600 × 100 × 100 (mm) 1개 → 3.6 × 0.1 × 0.1 × 300 = <b>10.8재</b> → × ' +
+        (P ? '<b class="jae-p">' + C.fmt(P) + '원</b> = <b>' + C.fmt(supply) + '원</b> + 부가세 ' + C.fmt(vat) + '원'
+           : '<b class="jae-p">재당 단가</b> (위 칸에 입력하세요)');
+    }
+    $('#sForm').jaePrice.addEventListener('input', jaeExDraw);
+    jaeExDraw();
     /* 단가 계산기 (사진의 견적 화면과 같은 방식) */
     var jcRows = [{ name: '방부목', l: 3600, w: 100, t: 100, q: 1, p: s.jaePrice || 4000 }];
     function jcCalc(r) {
