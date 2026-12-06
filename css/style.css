@@ -235,7 +235,9 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 @media (max-width: 760px) {
   main { padding: 16px 10px 60px; }
   .brand-text small { display: none; }
-  .mode-btn #modeText { display: none; }
+  .mode-btn .mode-suffix { display: none; }
+  .mode-btn { padding: 6px 10px; font-size: 12px; gap: 6px; }
+  .nav-new { padding: 7px 10px; }
 }
 
 /* 저장 상태 표시 */

@@ -185,7 +185,7 @@
     var a = isAdmin();
     document.body.classList.toggle('is-admin', a);
     var b = $('#modeBtn');
-    $('#modeText').textContent = a ? '관리자 모드' : '직원 모드';
+    $('#modeText').innerHTML = (a ? '관리자' : '직원') + '<span class="mode-suffix"> 모드</span>';
     b.classList.toggle('admin', a);
     b.title = a ? '눌러서 직원 모드로 전환' : '눌러서 관리자 모드로 전환 (매입가·마진 보기, 단가 수정)';
   }
