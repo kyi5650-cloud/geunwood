@@ -5,6 +5,19 @@
   var S = window.WoodStore;
   var D = null;
   var view = document.getElementById('view');
+
+  /* 휴대폰 화면: 표를 카드 모양으로 보일 때 각 칸에 제목 붙이기 */
+  function labelTables() {
+    $all('table.t').forEach(function (tb) {
+      var heads = Array.prototype.map.call(tb.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+      Array.prototype.forEach.call(tb.querySelectorAll('tbody tr'), function (tr) {
+        var cells = tr.children;
+        if (cells.length === 1) return;
+        for (var i = 0; i < cells.length; i++) if (!cells[i].hasAttribute('data-label')) cells[i].setAttribute('data-label', heads[i] || '');
+      });
+    });
+  }
+  new MutationObserver(function () { labelTables(); }).observe(view, { childList: true, subtree: true });
   var STATUSES = ['작성', '발송', '수주', '실패'];
 
   /* ---------- 공통 도우미 ---------- */
@@ -524,7 +537,7 @@
       '<label class="f" style="margin-top:12px">견적서 비고 (견적서에 인쇄됨)<textarea id="eNotes" rows="3">' + esc(ed.notes) + '</textarea></label>' +
       '<label class="f" style="margin-top:10px">내부 메모 (인쇄 안 됨)<textarea id="eMemo" rows="2">' + esc(ed.memo) + '</textarea></label>' +
       '</div>' +
-      '<div class="card" style="min-width:340px"><div class="totals" id="eTotals"></div>' +
+      '<div class="card totals-card"><div class="totals" id="eTotals"></div>' +
       '<div class="admin-only" style="margin-top:12px"><div class="margin-box" id="eMargin"></div></div>' +
       '<div class="row" style="margin-top:16px;justify-content:flex-end">' +
       (isNew ? '' : '<button class="btn danger" id="eDelete">삭제</button>') +

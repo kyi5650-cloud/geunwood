@@ -279,3 +279,58 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .ac-price { margin-left: auto; color: #5a4632; font-size: 13px; font-variant-numeric: tabular-nums; }
 .ac-empty { padding: 8px 10px; color: #8a7a68; font-size: 13px; }
 @media print { .ac-box { display: none !important; } }
+
+/* ===== 휴대폰 화면 맞춤 ===== */
+.totals-card { min-width: 340px; }
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  h1 { font-size: 21px; }
+  .topbar-inner { padding: 8px 10px 0; gap: 8px; }
+  .nav a { padding: 8px 10px; font-size: 14px; }
+  .nav-new { padding: 8px 12px; }
+  .card { padding: 14px 12px; }
+  .totals-card { min-width: 0; width: 100%; }
+  .totals .v { min-width: 0; }
+  input, select, textarea { font-size: 16px; } /* 아이폰 확대 방지 */
+  label.f { flex: 1 1 140px; }
+  label.f input, label.f select { width: 100%; }
+  dialog .grid2 { grid-template-columns: 1fr; }
+  dialog form { padding: 16px; }
+  .preview-bar .btn { flex: 1 1 auto; text-align: center; }
+
+  /* 표 → 카드 */
+  .table-wrap { overflow: visible; border: none; border-radius: 0; }
+  table.t, table.t tbody, table.t tr, table.t td { display: block; width: 100%; }
+  table.t { background: transparent; }
+  table.t thead { display: none; }
+  table.t tr { background: #fff; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 8px 12px; }
+  table.t tr:hover td { background: transparent; }
+  table.t td, table.t td.num {
+    border: none; padding: 3px 0; display: flex; justify-content: flex-end; align-items: center;
+    gap: 12px; text-align: right; white-space: normal; word-break: keep-all;
+  }
+  table.t td::before { content: attr(data-label); color: var(--quiet); font-size: 12px; text-align: left; flex: none; margin-right: auto; }
+  table.t td[data-label=""]::before { display: none; }
+  table.t td[data-label=""] { justify-content: flex-end; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+  table.t td:empty { display: none; }
+  body.is-admin table.t td.admin-only { display: flex !important; }
+
+  /* 견적 입력 품목: 한 품목 = 카드 한 장 */
+  table.items tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; position: relative; padding: 10px 12px 12px; }
+  table.items td, table.items td.num, table.items td.calc {
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-end;
+    gap: 3px; padding: 0; text-align: left; min-width: 0; width: auto;
+  }
+  table.items td::before { font-size: 11px; margin-right: 0; }
+  table.items td:first-child { grid-column: 1 / -1; font-weight: 700; color: var(--wood-dark); }
+  table.items td:first-child::before { content: '품목 #'; display: inline; font-size: 13px; color: var(--wood-dark); white-space: pre; }
+  table.items td:first-child { flex-direction: row; justify-content: flex-start; gap: 0; }
+  table.items td.c-name { grid-column: 1 / -1; min-width: 0; }
+  table.items .c-dim, table.items .c-qty, table.items .c-unit, table.items .c-price, table.items .c-disc { width: auto; }
+  table.items td.calc { justify-content: flex-start; font-weight: 700; color: var(--ink); padding-right: 0; }
+  table.items td.calc::before { font-weight: 400; }
+  table.items td:last-child { position: absolute; top: 4px; right: 6px; width: auto; padding: 0; }
+  table.items td:last-child .btn { font-size: 18px; padding: 4px 8px; color: var(--bad); }
+  body.is-admin table.items td.admin-only { display: flex !important; }
+  table.items td:empty { display: flex; }
+}
