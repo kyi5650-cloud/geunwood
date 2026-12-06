@@ -1902,24 +1902,10 @@
       imgField('logo', '로고', s.logo) + imgField('stamp', '직인(도장)', s.stamp) +
       '</div></div>' +
       '<div class="card"><h2 style="margin-top:0">계산 규칙</h2>' +
-      '<div class="jae-box"><b>재수 공식</b>' +
-      '<div class="row" style="margin-top:8px">' +
-      '<label class="f">계산 방식<select name="jaeMode">' +
-      '<option value="multiply"' + (s.jaeMode !== 'divide' ? ' selected' : '') + '>길이(m) × 너비(m) × 두께(m) × 곱하는 값</option>' +
-      '<option value="divide"' + (s.jaeMode === 'divide' ? ' selected' : '') + '>두께(mm) × 폭(mm) × 길이(m) ÷ 나누는 값</option>' +
-      '</select></label>' +
-      '<label class="f" id="jaeFactorF">곱하는 값<input name="jaeFactor" type="number" step="any" min="0.0001" value="' + v(s.jaeFactor) + '"></label>' +
-      '<label class="f" id="jaeDivF">나누는 값<input name="divisor" type="number" step="any" min="1" value="' + v(s.divisor) + '"></label>' +
-      '</div><p class="small" id="jaeExample" style="margin:8px 0 0"></p>' +
-      '<div class="jae-calc"><b>단가 계산기</b>' +
-      '<div class="row" style="margin-top:8px">' +
-      '<label class="f">길이(mm)<input id="jcL" type="number" step="any" min="0" value="3600"></label>' +
-      '<label class="f">너비(mm)<input id="jcW" type="number" step="any" min="0" value="100"></label>' +
-      '<label class="f">두께(mm)<input id="jcT" type="number" step="any" min="0" value="100"></label>' +
-      '<label class="f">수량(개)<input id="jcQ" type="number" step="any" min="0" value="1"></label>' +
-      '<label class="f">재당 단가(원)<input name="jaePrice" type="number" step="any" min="0" value="' + v(s.jaePrice || '') + '" placeholder="원하는 단가 입력"></label>' +
-      '</div><div class="jae-result" id="jcOut"></div>' +
-      '<p class="small muted" style="margin:6px 0 0">재당 단가는 저장되어, 품목 추가·수정 창에서 [재당 단가로 판매가 계산]에 기본값으로 쓰입니다.</p></div>' +
+      '<div class="jae-box"><b>단가 계산 규칙</b>' +
+      '<div class="jae-rule"><span>재적 = 길이(m) × 폭(m) × 두께(m) × 300 × 수량</span><span>공급가액 = 재적 × 단가(재당)</span><span>부가세 = 공급가액 × 10%</span></div>' +
+      '<p class="small muted" style="margin:6px 0 0">예) 3,600 × 100 × 100 (mm) 1개 → 3.6 × 0.1 × 0.1 × 300 = <b>10.8재</b> → × 4,000원 = <b>43,200원</b> + 부가세 4,320원</p>' +
+      '<label class="f" style="max-width:240px;margin-top:10px">기본 재당 단가(원)<input name="jaePrice" type="number" step="any" min="0" value="' + v(s.jaePrice || '') + '" placeholder="예: 4000"></label>' +
       '</div>' +
       '<div class="row">' +
       '<label class="f">금액 끝자리 단위<select name="roundUnit">' + [1, 10, 100, 1000].map(function (u) {
@@ -1932,12 +1918,20 @@
         return '<option value="' + o[0] + '"' + (s.vatMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label>' +
       '<label class="f">견적 유효기간(일)<input name="validDays" type="number" min="1" value="' + v(s.validDays) + '"></label>' +
-      '</div><p class="small muted">금액 = 재수 × 수량 × 단가(품목·단가에서 관리자가 설정). 금액은 줄마다 위 끝자리 규칙으로 정리됩니다.</p>' +
+      '</div><p class="small muted">금액은 줄마다 위 끝자리 규칙으로 정리됩니다.</p>' +
       '<h2>거래처 등급별 기본 할인율</h2><div class="row">' + grades.map(function (g) {
         return '<label class="f">' + esc(g) + ' (%)<input name="grade_' + esc(g) + '" type="number" step="any" min="0" max="100" value="' + v(s.grades[g]) + '"></label>';
       }).join('') + '</div>' +
       '<label class="f" style="margin-top:14px">견적서 기본 비고<textarea name="notes" rows="3">' + esc(s.notes) + '</textarea></label>' +
       '</div>' +
+      '</fieldset>' +
+      '<div class="card"><h2 style="margin-top:0">단가 계산기</h2>' +
+      '<p class="small muted" style="margin-top:0">길이·폭·두께는 mm로 넣습니다. 계산용이라 저장되지 않습니다. (직원도 사용 가능)</p>' +
+      '<div class="table-wrap"><table class="t jc-table"><thead><tr><th>분류</th><th class="num">길이</th><th class="num">폭</th><th class="num">두께</th><th class="num">수량</th>' +
+      '<th class="num">재적</th><th class="num">단가(재당)</th><th class="num">공급가액</th><th class="num">부가세</th><th></th></tr></thead><tbody id="jcRows"></tbody></table></div>' +
+      '<div class="row" style="margin-top:8px"><button class="btn" type="button" id="jcAdd">+ 한 줄 추가</button></div>' +
+      '<div class="jc-total" id="jcTotal"></div></div>' +
+      '<fieldset ' + (locked ? 'disabled' : '') + ' style="border:none;padding:0;margin:0">' +
       '<div class="card"><h2 style="margin-top:0">관리자 PIN</h2>' +
       '<p class="small muted">PIN을 정하면 관리자 모드(매입가·마진 보기, 단가 수정, 설정 변경)로 바꿀 때 PIN을 물어봅니다. 직원이 매입가를 실수로 보지 않게 하는 용도이며, 강한 보안 장치는 아닙니다.</p>' +
       '<label class="f" style="max-width:220px">PIN (비우면 사용 안 함)<input name="adminPin" type="password" autocomplete="new-password" value="' + v(s.adminPin) + '"></label></div>' +
@@ -1978,38 +1972,50 @@
       $('#clr_' + k).addEventListener('click', function () { pending[k] = ''; $('#prev_' + k).innerHTML = '<span class="small muted">없음</span>'; });
     });
 
-    function jaePreview() {
-      var f = $('#sForm'), mul = f.jaeMode.value !== 'divide';
-      $('#jaeFactorF').style.display = mul ? '' : 'none';
-      $('#jaeDivF').style.display = mul ? 'none' : '';
-      var fac = C.num(f.jaeFactor.value) || 300, div = C.num(f.divisor.value) || 3240;
-      var jae = mul ? 0.038 * 0.089 * 3.6 * fac : 38 * 89 * 3.6 / div;
-      var L = C.num($('#jcL').value), W = C.num($('#jcW').value), T = C.num($('#jcT').value), Q = C.num($('#jcQ').value), P = C.num(f.jaePrice.value);
-      var per = mul ? (L / 1000) * (W / 1000) * (T / 1000) * fac : T * W * (L / 1000) / div;
-      var tot = C.round(per * Q, 2);
-      $('#jcOut').innerHTML = (mul
-          ? fmtN(L / 1000) + ' × ' + fmtN(W / 1000) + ' × ' + fmtN(T / 1000) + ' × ' + fmtN(fac)
-          : fmtN(T) + ' × ' + fmtN(W) + ' × ' + fmtN(L / 1000) + ' ÷ ' + fmtN(div)) +
-        ' = <b>' + fmtN(C.round(per, 4)) + '재</b>' + (Q !== 1 ? ' × ' + fmtN(Q) + '개 = <b>' + fmtN(tot) + '재</b>' : '') +
-        (P ? '<div class="jae-price">' + fmtN(tot) + '재 × ' + C.fmt(P) + '원 = <b>' + C.fmt(tot * P) + '원</b>' +
-          (Q > 1 ? ' <span class="muted">(1개 ' + C.fmt(per * P) + '원)</span>' : '') + '</div>' : '<div class="muted">재당 단가를 입력하면 금액이 계산됩니다.</div>');
-      $('#jaeExample').innerHTML = '예) 구조목 두께 38mm · 너비 89mm · 길이 3.6m 1개 = ' +
-        (mul ? '3.6 × 0.089 × 0.038 × ' + String(fac) : '38 × 89 × 3.6 ÷ ' + String(div)) +
-        ' = <b>' + C.fmt(jae, 2) + '재</b>';
+    /* 단가 계산기 (사진의 견적 화면과 같은 방식) */
+    var jcRows = [{ name: '방부목', l: 3600, w: 100, t: 100, q: 1, p: s.jaePrice || 4000 }];
+    function jcCalc(r) {
+      var jae = C.round((C.num(r.l) / 1000) * (C.num(r.w) / 1000) * (C.num(r.t) / 1000) * 300 * C.num(r.q), 2);
+      var supply = C.roundMoney(jae * C.num(r.p), s.roundUnit, s.roundMode);
+      return { jae: jae, supply: supply, vat: Math.floor(supply * 0.1) };
     }
-    ['jaeMode', 'jaeFactor', 'divisor', 'jaePrice'].forEach(function (n) {
-      $('#sForm')[n].addEventListener('input', jaePreview);
-      $('#sForm')[n].addEventListener('change', jaePreview);
+    function jcDraw() {
+      $('#jcRows').innerHTML = jcRows.map(function (r, i) {
+        var inp = function (k, cls) { return '<input class="n ' + (cls || '') + '" data-k="' + k + '" type="' + (k === 'name' ? 'text' : 'number') + '" step="any" min="0" value="' + v(r[k]) + '">'; };
+        return '<tr data-i="' + i + '"><td>' + inp('name', 'jc-name') + '</td><td>' + inp('l') + '</td><td>' + inp('w') + '</td><td>' + inp('t') + '</td><td>' + inp('q') + '</td>' +
+          '<td class="num" data-c="jae"></td><td>' + inp('p', 'jc-price') + '</td><td class="num" data-c="supply"></td><td class="num" data-c="vat"></td>' +
+          '<td><button class="btn link" type="button" data-del="' + i + '" title="줄 삭제">✕</button></td></tr>';
+      }).join('');
+      jcUpdate();
+    }
+    function jcUpdate() {
+      var tq = 0, tj = 0, ts = 0, tv = 0;
+      $all('#jcRows tr').forEach(function (tr, i) {
+        var c = jcCalc(jcRows[i]);
+        $('[data-c=jae]', tr).textContent = c.jae ? C.fmt(c.jae, 2) : '';
+        $('[data-c=supply]', tr).textContent = c.supply ? C.fmt(c.supply) : '';
+        $('[data-c=vat]', tr).textContent = c.vat ? C.fmt(c.vat) : '';
+        tq += C.num(jcRows[i].q); tj += c.jae; ts += c.supply; tv += c.vat;
+      });
+      $('#jcTotal').innerHTML = '<span>합계 수량 <b>' + C.fmt(tq) + '</b></span><span>재적 <b>' + C.fmt(C.round(tj, 2), 2) + '</b></span>' +
+        '<span>공급가액 <b>' + C.fmt(ts) + '</b></span><span>부가세 <b>' + C.fmt(tv) + '</b></span><span class="jc-grand">합계금액 <b>' + C.fmt(ts + tv) + '원</b></span>';
+    }
+    $('#jcRows').addEventListener('input', function (e) {
+      var k = e.target.dataset.k, tr = e.target.closest('tr'); if (!k || !tr) return;
+      jcRows[Number(tr.dataset.i)][k] = e.target.value; jcUpdate();
     });
-    ['#jcL', '#jcW', '#jcT', '#jcQ'].forEach(function (id) { $(id).addEventListener('input', jaePreview); });
-    jaePreview();
+    $('#jcRows').addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+    $('#jcRows').addEventListener('click', function (e) {
+      var d = e.target.closest('[data-del]'); if (!d) return;
+      jcRows.splice(Number(d.dataset.del), 1); if (!jcRows.length) jcRows.push({ name: '', l: '', w: '', t: '', q: 1, p: s.jaePrice || '' });
+      jcDraw();
+    });
+    $('#jcAdd').addEventListener('click', function () { jcRows.push({ name: '', l: 3600, w: '', t: '', q: 1, p: s.jaePrice || '' }); jcDraw(); });
+    jcDraw();
     $('#sForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var f = e.target;
       ['companyName', 'ceo', 'bizNo', 'address', 'phone', 'fax', 'bizType', 'bizItem', 'bank', 'notes', 'adminPin', 'roundMode', 'vatMode'].forEach(function (k) { s[k] = f[k].value; });
-      s.divisor = C.num(f.divisor.value) || 3240;
-      s.jaeMode = f.jaeMode.value === 'divide' ? 'divide' : 'multiply';
-      s.jaeFactor = C.num(f.jaeFactor.value) || 300;
       s.jaePrice = C.num(f.jaePrice.value);
       s.roundUnit = Number(f.roundUnit.value);
       s.validDays = Number(f.validDays.value) || 7;

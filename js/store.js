@@ -440,7 +440,7 @@
   S.calcOpt = function () {
     var s = S.load().settings;
     /* 곱하기 방식은 mm 단위 계산에 맞춰 나누는 값으로 바꿔 씀: m×m×m×F = mm×mm×m ÷ (1,000,000 ÷ F) */
-    var div = s.jaeMode === 'multiply' ? 1000000 / (Number(s.jaeFactor) || 300) : s.divisor;
+    var div = 1000000 / 300;   /* 재적 = 길이(m)×폭(m)×두께(m)×300 */
     return { divisor: div, roundUnit: s.roundUnit, roundMode: s.roundMode };
   };
 

@@ -381,3 +381,19 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .jae-result { margin-top: 8px; font-size: 14px; line-height: 1.7; }
 .jae-price { font-size: 16px; color: var(--wood-dark); }
 .jae-price b { font-size: 18px; }
+
+/* 단가 계산 규칙·계산기 */
+.jae-rule { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
+.jae-rule span { background: #fff; border: 1px solid #e6d6bf; border-radius: 6px; padding: 4px 10px; font-size: 13px; font-weight: 600; color: var(--wood-dark); }
+.jc-table input { width: 66px; text-align: right; padding: 5px 6px; }
+.jc-table th, .jc-table td { padding-left: 4px !important; padding-right: 4px !important; }
+.jc-table input.jc-name { width: 84px; text-align: left; }
+.jc-table input.jc-price { width: 80px; }
+.jc-table td.num { font-weight: 600; }
+.jc-total { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 18px; margin-top: 12px; padding: 10px 12px; background: var(--wood-tint); border-radius: 8px; font-size: 14px; }
+.jc-total .jc-grand { color: var(--wood-dark); font-size: 16px; }
+.jc-total .jc-grand b { font-size: 19px; }
+@media (max-width: 760px) {
+  .jc-table input, .jc-table input.jc-name, .jc-table input.jc-price { width: 60%; }
+  .jc-total { justify-content: flex-start; }
+}
