@@ -283,15 +283,30 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 /* ===== 휴대폰 화면 맞춤 ===== */
 .totals-card { min-width: 340px; }
 @media (max-width: 760px) {
-  body { font-size: 15px; }
-  h1 { font-size: 21px; }
+  body { font-size: 14px; line-height: 1.45; letter-spacing: -0.015em; color: #221d17; }
+  h1 { font-size: 19px; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 18px 0 8px; }
+  label.f { font-size: 12px; color: #6b6258; font-weight: 500; }
+  .btn { font-size: 14px; padding: 7px 12px; }
+  .btn.sm { font-size: 12px; }
+  .stat { padding: 11px 13px; }
+  .stat .k { font-size: 12px; }
+  .stat .v { font-size: 19px; }
+  .totals { font-size: 13px; }
+  .totals .grand { font-size: 18px; }
+  .brand-text b { font-size: 17px; }
+  .nav a { font-size: 13px !important; }
+  .nav a svg, .nav-new svg { width: 16px; height: 16px; }
+  .nav-new { font-size: 14px; }
+  table.t td { font-size: 13.5px; }
+  .small { font-size: 12px; }
   .topbar-inner { padding: 8px 10px 0; gap: 8px; }
-  .nav a { padding: 8px 10px; font-size: 14px; }
+  .nav a { padding: 8px 9px; }
   .nav-new { padding: 8px 12px; }
   .card { padding: 14px 12px; }
   .totals-card { min-width: 0; width: 100%; }
   .totals .v { min-width: 0; }
-  input, select, textarea { font-size: 16px; } /* 아이폰 확대 방지 */
+  input, select, textarea { font-size: 15px; padding: 7px 9px; }
   label.f { flex: 1 1 140px; }
   label.f input, label.f select { width: 100%; }
   dialog .grid2 { grid-template-columns: 1fr; }
@@ -334,3 +349,10 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
   body.is-admin table.items td.admin-only { display: flex !important; }
   table.items td:empty { display: flex; }
 }
+
+/* 기기 연결 QR·안내 */
+.join-qr { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
+.join-qr #shopQr svg { display: block; width: 150px; height: 150px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.join-steps { background: var(--wood-tint); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13px; }
+.join-steps p { margin: 6px 0 0; }
+@media (max-width: 760px) { .join-qr { display: none; } }

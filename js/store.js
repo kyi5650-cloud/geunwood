@@ -262,6 +262,10 @@
   function takeJoinLink() {
     var m = (location.hash || '').match(/^#join=([A-Za-z0-9]{8,})\.([A-Za-z0-9]{24,})$/);
     if (!m) return;
+    /* 카카오톡 안의 브라우저에서 열리면 저장 공간이 따로라서, 휴대폰 기본 브라우저로 다시 열기 */
+    if (/KAKAOTALK/i.test(navigator.userAgent || '') && !/[?&]kx=1/.test(location.search)) {
+      location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.origin + location.pathname + '?kx=1' + location.hash);
+    }
     writeShop({ s: m[1], k: m[2] });
     history.replaceState(null, '', location.pathname + location.search + '#home');
   }
@@ -341,6 +345,22 @@
   };
   S.shopLink = function () {
     return shop ? location.origin + location.pathname + '#join=' + shop.s + '.' + shop.k : '';
+  };
+  /* 붙여넣은 연결 링크로 이 기기 연결 */
+  S.joinWithText = function (text) {
+    var m = String(text || '').match(/#join=([A-Za-z0-9]{8,})\.([A-Za-z0-9]{24,})/);
+    if (!m) return false;
+    writeShop({ s: m[1], k: m[2] });
+    location.hash = '#home';
+    location.reload();
+    return true;
+  };
+  /* 이 가게에 연결된 기기 목록 */
+  S.listDevices = function () {
+    if (!shop) return Promise.resolve([]);
+    return fs.collection('shops/' + shop.s + '/members').get().then(function (snap) {
+      return snap.docs.map(function (d) { var x = d.data(); return { me: d.id === fbUser.uid, device: x.device || '', joinedAt: x.joinedAt || '' }; });
+    });
   };
   S.leaveShop = function () {
     try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 무시 */ }

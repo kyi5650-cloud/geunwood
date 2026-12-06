@@ -549,6 +549,23 @@
     refreshCalc();
   }
 
+  function deviceName(ua) {
+    var os = /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? (/Mobile/.test(ua) ? '안드로이드 휴대폰' : '안드로이드 태블릿') : /Windows/.test(ua) ? '윈도우 PC' : /Mac OS/.test(ua) ? '맥' : '기기';
+    var br = /KAKAOTALK/i.test(ua) ? '카카오톡' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Claude\//.test(ua) ? 'Claude 앱' : /Edg\//.test(ua) ? '엣지' : /CriOS|Chrome\//.test(ua) ? '크롬' : /Safari\//.test(ua) ? '사파리' : '';
+    return os + (br ? ' · ' + br : '');
+  }
+  function showShopQr() {
+    var box = $('#shopQr'); if (!box) return;
+    var draw = function () {
+      var q = window.qrcode(0, 'M'); q.addData(S.shopLink()); q.make();
+      box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2 });
+    };
+    if (window.qrcode) return draw();
+    var el = document.createElement('script'); el.src = 'js/qrcode.min.js';
+    el.onload = draw; el.onerror = function () { box.textContent = 'QR코드를 만들지 못했습니다.'; };
+    document.head.appendChild(el);
+  }
+
   function custInfo(c) {
     if (!c) return '등록되지 않은 거래처는 소매 할인율(' + (D.settings.grades['소매'] || 0) + '%)이 기본으로 적용됩니다.';
     return esc(c.name) + ' · 등급 ' + esc(c.grade) + ' · 적용 할인율 ' + S.customerDiscount(c) + '%' + (c.memo ? ' · ' + esc(c.memo) : '');
@@ -1888,6 +1905,8 @@
         '<div class="row"><input id="shopLink" readonly class="grow" value="' + v(S.shopLink()) + '" style="font-size:12px">' +
         '<button class="btn primary" id="copyShopLink" type="button">링크 복사</button>' +
         (navigator.share ? '<button class="btn" id="sendShopLink" type="button">카톡 등으로 보내기</button>' : '') + '</div>' +
+        '<div class="join-qr"><div id="shopQr"></div><p class="small">휴대폰 카메라로 이 QR코드를 찍으면<br>바로 연결됩니다. (직원 휴대폰도 같음)</p></div>' +
+        '<p class="small" style="margin:12px 0 4px"><b>연결된 기기</b></p><div id="devList" class="small muted">확인 중…</div>' +
         '<div class="row" style="margin-top:10px"><button class="btn link" id="leaveShop" type="button">이 기기 연결 해제</button></div></div>' : '') +
       '<div class="card"><h2 style="margin-top:0">백업과 복원</h2>' +
       '<p class="small muted">' + (S.mode === 'db'
@@ -1927,6 +1946,12 @@
       if ($('#sendShopLink')) $('#sendShopLink').addEventListener('click', function () {
         navigator.share({ title: '근우드 견적 연결', text: '근우드 견적 프로그램 연결 링크 (한 번만 열면 됩니다)', url: S.shopLink() }).catch(function () {});
       });
+      showShopQr();
+      S.listDevices().then(function (list) {
+        $('#devList').innerHTML = list.length + '대 연결됨<br>' + list.map(function (d) {
+          return '· ' + esc(deviceName(d.device)) + ' <span class="muted">(' + esc((d.joinedAt || '').slice(0, 10)) + ' 연결)</span>' + (d.me ? ' <b>← 지금 이 기기</b>' : '');
+        }).join('<br>');
+      }).catch(function () { $('#devList').textContent = '목록을 불러오지 못했습니다.'; });
       $('#leaveShop').addEventListener('click', function () {
         uiConfirm('이 기기의 가게 연결을 해제할까요?\n데이터는 온라인에 그대로 남고, 연결 링크를 다시 열면 다시 연결됩니다.', '연결 해제').then(function (ok) { if (ok) S.leaveShop(); });
       });
@@ -1986,12 +2011,20 @@
     setSync('login');
     view.innerHTML = '<div class="card login-card">' +
       '<h1>근우드 견적</h1>' +
-      '<p>이 기기는 아직 가게에 연결되지 않았습니다.<br>사장님께 받은 <b>가게 연결 링크</b>를 이 기기에서 한 번 열면 바로 쓸 수 있습니다.</p>' +
-      '<p class="small muted">사장님: 다른 기기에서 [설정 → 기기·직원 연결]의 링크를 카톡 등으로 보내세요.</p>' +
+      '<p>이 기기는 아직 가게에 연결되지 않았습니다.</p>' +
+      '<div class="join-steps"><b>연결 방법 (둘 중 하나)</b>' +
+      '<p>① 컴퓨터에서 [설정 → 기기·직원 연결]의 <b>QR코드</b>를 휴대폰 카메라로 찍기</p>' +
+      '<p>② 받은 <b>가게 연결 링크</b>를 아래 칸에 붙여넣고 [연결]</p></div>' +
+      '<div class="row" style="margin-top:8px"><input id="joinText" class="grow" placeholder="연결 링크 붙여넣기" autocomplete="off">' +
+      '<button class="btn primary" id="joinBtn" type="button">연결</button></div>' +
+      '<p class="small muted" id="joinMsg"></p>' +
       '<hr style="margin:20px 0;border:none;border-top:1px solid #eee">' +
       '<p class="small muted">처음 사용하는 경우에만</p>' +
       '<button class="btn" id="newShopBtn">새 가게 만들기</button>' +
       '<p class="small muted" id="shopMsg"></p></div>';
+    $('#joinBtn').addEventListener('click', function () {
+      if (!S.joinWithText($('#joinText').value)) $('#joinMsg').textContent = '연결 링크가 아닙니다. 링크 전체(…#join=…)를 붙여넣어 주세요.';
+    });
     $('#newShopBtn').addEventListener('click', function () {
       uiConfirm('새 가게를 만들까요?\n이미 다른 기기에서 쓰고 있다면 만들지 말고, 그 기기의 "가게 연결 링크"를 여세요. 새로 만들면 데이터가 따로 생깁니다.', '새로 만들기').then(function (ok) {
         if (!ok) return;
