@@ -742,6 +742,8 @@
     if (!q) { view.innerHTML = '<div class="card">견적을 찾을 수 없습니다.</div>'; return; }
     var s = D.settings;
     var calc = C.calcQuote(q, S.calcOpt());
+    if (previewDocId !== id) { previewDocId = id; previewDoc = 'quote'; docOpt.date = ''; }
+    if (previewDoc !== 'quote') return renderDocPreview(q, calc, id);
     var hasDisc = q.items.some(function (it) { return C.num(it.discount) > 0; });
     var rows = q.items.map(function (it, i) {
       var line = calc.lines[i];
@@ -762,7 +764,8 @@
 
     view.innerHTML =
       '<div class="preview-bar">' +
-      '<a class="btn" href="#quote-' + q.id + '">← 수정</a>' +
+      '<a class="btn" href="#quote-' + q.id + '">← 수정</a>' + docTabs() +
+      '</div><div class="preview-bar">' +
       (S.isOnlineHost() ? '' : '<button class="btn" id="pPrint">인쇄</button>') +
       '<button class="btn primary" id="pPdf">PDF 저장</button>' +
       '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
@@ -800,6 +803,7 @@
       '</div>';
 
     fitPaper();
+    bindDocTabs(id);
     var pr = $('#pPrint');
     if (pr) pr.addEventListener('click', function () { window.print(); });
     var fileBase = '견적서_' + q.no + '_' + q.customerName.replace(/[\\/:*?"<>|]/g, '');
@@ -951,6 +955,290 @@
     if (g.measureText(txt).width <= maxW) return txt;
     while (txt.length > 1 && g.measureText(txt + '…').width > maxW) txt = txt.slice(0, -1);
     return txt + '…';
+  }
+
+
+  /* ---------- 거래명세서 · 세금계산서 ---------- */
+  var previewDoc = 'quote', previewDocId = '', docOpt = { date: '', copy: 'buyer', receipt: '청구' };
+  var DOC_FONT = '"Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+
+  function docTabs() {
+    return '<div class="doc-tabs">' + [['quote', '견적서'], ['stmt', '거래명세서'], ['tax', '세금계산서']].map(function (t) {
+      return '<button class="doc-tab' + (previewDoc === t[0] ? ' on' : '') + '" data-doc="' + t[0] + '" type="button">' + t[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function bindDocTabs(id) {
+    $all('[data-doc]').forEach(function (b) {
+      b.addEventListener('click', function () { previewDoc = b.dataset.doc; renderPreview(id); });
+    });
+  }
+
+  /* 거래처 정보 (견적에 연결된 거래처가 없으면 견적의 상호만) */
+  function buyerOf(q) {
+    var c = findCustomer(q.customerId) || D.customers.find(function (x) { return x.name === q.customerName; }) || {};
+    return { bizNo: c.bizNo || '', name: q.customerName || c.name || '', ceo: c.ceo || '', address: c.address || '', bizType: c.bizType || '', bizItem: c.bizItem || '' };
+  }
+  function sellerOf() {
+    var s = D.settings;
+    return { bizNo: s.bizNo, name: s.companyName, ceo: s.ceo, address: s.address, bizType: s.bizType || '', bizItem: s.bizItem || '' };
+  }
+
+  /* 줄마다 공급가액·세액 — 합계가 견적의 공급가액·부가세와 정확히 맞도록 나눔 */
+  function docLines(q, calc) {
+    var arr = q.items.map(function (it, i) {
+      var l = calc.lines[i];
+      var bq = it.unit === '재' ? l.jae : it.unit === 'm³' ? l.m3 : l.qty;
+      return { name: it.name, spec: spec(it), qtyText: billLabel(it, l), billQty: C.num(bq), amount: C.num(l.amount) };
+    }).filter(function (x) { return x.name || x.amount; });
+    [['운송비', q.delivery], ['재단비', q.cutting], [q.etcLabel || '기타', q.etcAmount]].forEach(function (e) {
+      if (C.num(e[1])) arr.push({ name: e[0], spec: '', qtyText: '', billQty: 0, amount: C.num(e[1]) });
+    });
+    var sum = arr.reduce(function (a, x) { return a + x.amount; }, 0);
+    var accS = 0, accV = 0;
+    arr.forEach(function (x, i) {
+      if (i === arr.length - 1) { x.supply = calc.supply - accS; x.vat = calc.vat - accV; }
+      else {
+        x.supply = sum ? Math.round(calc.supply * x.amount / sum) : 0;
+        x.vat = sum ? Math.round(calc.vat * x.amount / sum) : 0;
+        accS += x.supply; accV += x.vat;
+      }
+      x.unitPrice = x.billQty ? Math.round(x.supply / x.billQty) : 0;
+    });
+    return arr;
+  }
+
+  function dCell(g, x, y, w, h, text, o) {
+    o = o || {};
+    if (o.fill) { g.fillStyle = o.fill; g.fillRect(x, y, w, h); }
+    if (o.border !== false) { g.lineWidth = o.lw || 1; g.strokeStyle = o.line || '#333'; g.strokeRect(x, y, w, h); }
+    if (text === undefined || text === null || text === '') return;
+    g.fillStyle = o.color || '#111';
+    g.font = (o.bold ? 'bold ' : '') + (o.size || 13) + 'px ' + DOC_FONT;
+    g.textBaseline = 'middle';
+    var lines = String(text).split('\n');
+    var al = o.align || 'left', pad = 6;
+    g.textAlign = al;
+    var tx = al === 'center' ? x + w / 2 : al === 'right' ? x + w - pad : x + pad;
+    var lh = (o.size || 13) + 5;
+    lines.forEach(function (ln, i) {
+      g.fillText(fit(g, ln, w - pad * 2), tx, y + h / 2 + (i - (lines.length - 1) / 2) * lh);
+    });
+  }
+
+  /* 공급자/공급받는자 칸 (4줄) */
+  function dParty(g, x, y, w, label, p, color, tint, stamp) {
+    var rh = 38, lab = 34, L = 66, L2 = 46;
+    var ix = x + lab, iw = w - lab;
+    dCell(g, x, y, lab, rh * 4, label.split('').join('\n'), { line: color, color: color, bold: true, align: 'center', size: 14, fill: tint });
+    var v1 = Math.round((iw - L - L2) * 0.56), v2 = iw - L - L2 - v1;
+    var lo = { line: color, color: color, align: 'center', size: 12, fill: tint };
+    var vo = { line: color };
+    dCell(g, ix, y, L, rh, '등록번호', lo);
+    dCell(g, ix + L, y, iw - L, rh, p.bizNo, { line: color, bold: true, size: 16, align: 'center' });
+    dCell(g, ix, y + rh, L, rh, '상호\n(법인명)', Object.assign({}, lo, { size: 11 }));
+    dCell(g, ix + L, y + rh, v1, rh, p.name, Object.assign({}, vo, { bold: true }));
+    dCell(g, ix + L + v1, y + rh, L2, rh, '성명', lo);
+    dCell(g, ix + L + v1 + L2, y + rh, v2, rh, (p.ceo || '') + '  (인)', vo);
+    if (stamp) g.drawImage(stamp, ix + iw - 44, y + rh - 3, 42, 42);
+    dCell(g, ix, y + rh * 2, L, rh, '사업장\n주소', Object.assign({}, lo, { size: 11 }));
+    dCell(g, ix + L, y + rh * 2, iw - L, rh, p.address, Object.assign({}, vo, { size: 12 }));
+    dCell(g, ix, y + rh * 3, L, rh, '업태', lo);
+    dCell(g, ix + L, y + rh * 3, v1, rh, p.bizType, vo);
+    dCell(g, ix + L + v1, y + rh * 3, L2, rh, '종목', lo);
+    dCell(g, ix + L + v1 + L2, y + rh * 3, v2, rh, p.bizItem, vo);
+    return rh * 4;
+  }
+
+  function newDocCanvas(H) {
+    var W = 1000, scale = 2;
+    var cv = document.createElement('canvas');
+    cv.width = W * scale; cv.height = H * scale;
+    var g = cv.getContext('2d');
+    g.scale(scale, scale);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    return { cv: cv, g: g, W: W };
+  }
+
+  function ymdParts(d) { var p = String(d || '').split('-'); return { y: p[0] || '', m: String(Number(p[1] || 0)), d: String(Number(p[2] || 0)) }; }
+
+  /* 세금계산서 (종이 양식, 참고용) */
+  function drawTaxInvoice(q, calc, opt) {
+    return loadImg(D.settings.stamp).then(function (stamp) {
+      var lines = docLines(q, calc);
+      var nRows = Math.max(4, lines.length);
+      var X = 30, IW = 940, rowH = 30;
+      var H = 30 + 64 + 152 + 28 + 36 + 28 + nRows * rowH + 28 + 36 + 30;
+      var c = newDocCanvas(H), g = c.g;
+      var buyerCopy = opt.copy !== 'seller';
+      var color = buyerCopy ? '#1d4ea6' : '#c62828', tint = buyerCopy ? '#eef3fc' : '#fdf0f0';
+      var y = 30;
+      dCell(g, X, y, IW, 64, '', { line: color, lw: 2 });
+      g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold 30px ' + DOC_FONT; g.fillText('세 금 계 산 서', X + IW / 2, y + 26);
+      g.font = '14px ' + DOC_FONT; g.fillText(buyerCopy ? '(공급받는자 보관용)' : '(공급자 보관용)', X + IW / 2, y + 51);
+      y += 64;
+      dParty(g, X, y, IW / 2, '공급자', sellerOf(), color, tint, stamp);
+      dParty(g, X + IW / 2, y, IW / 2, '공급받는자', buyerOf(q), color, tint, null);
+      y += 152;
+      var info = [[200, '작성일자'], [280, '공급가액'], [240, '세액'], [220, '비고']];
+      var dt = ymdParts(opt.date);
+      var infoVals = [dt.y + '. ' + dt.m + '. ' + dt.d + '.', C.fmt(calc.supply), C.fmt(calc.vat), ''];
+      var cx = X;
+      info.forEach(function (col, i) {
+        dCell(g, cx, y, col[0], 28, col[1], { line: color, color: color, align: 'center', size: 12, fill: tint });
+        dCell(g, cx, y + 28, col[0], 36, infoVals[i], { line: color, align: i === 0 ? 'center' : 'right', bold: i > 0 && i < 3, size: 15 });
+        cx += col[0];
+      });
+      y += 64;
+      var cols = [[40, '월'], [40, '일'], [250, '품목'], [150, '규격'], [90, '수량'], [100, '단가'], [120, '공급가액'], [90, '세액'], [60, '비고']];
+      cx = X;
+      cols.forEach(function (col) { dCell(g, cx, y, col[0], 28, col[1], { line: color, color: color, align: 'center', size: 12, fill: tint }); cx += col[0]; });
+      y += 28;
+      for (var r = 0; r < nRows; r++) {
+        var ln = lines[r];
+        var vals = ln ? [dt.m, dt.d, ln.name, ln.spec, ln.qtyText, ln.unitPrice ? C.fmt(ln.unitPrice) : '', C.fmt(ln.supply), C.fmt(ln.vat), ''] : ['', '', '', '', '', '', '', '', ''];
+        cx = X;
+        cols.forEach(function (col, i) {
+          dCell(g, cx, y, col[0], rowH, vals[i], { line: color, size: 12, align: i < 2 ? 'center' : i >= 4 && i <= 7 ? 'right' : 'left' });
+          cx += col[0];
+        });
+        y += rowH;
+      }
+      var foot = [[200, '합계금액'], [150, '현금'], [150, '수표'], [150, '어음'], [150, '외상미수금']];
+      cx = X;
+      foot.forEach(function (col, i) {
+        dCell(g, cx, y, col[0], 28, col[1], { line: color, color: color, align: 'center', size: 12, fill: tint });
+        dCell(g, cx, y + 28, col[0], 36, i === 0 ? C.fmt(calc.total) : '', { line: color, align: 'right', bold: true, size: 15 });
+        cx += col[0];
+      });
+      dCell(g, cx, y, X + IW - cx, 64, '이 금액을\n' + (opt.receipt || '청구') + ' 함', { line: color, color: color, align: 'center', bold: true, size: 14 });
+      g.lineWidth = 2; g.strokeStyle = color; g.strokeRect(X, 30, IW, y + 64 - 30);
+      return c.cv;
+    });
+  }
+
+  /* 거래명세서 */
+  function drawStatement(q, calc, opt) {
+    return loadImg(D.settings.stamp).then(function (stamp) {
+      var s = D.settings;
+      var lines = docLines(q, calc);
+      var nRows = Math.max(10, lines.length);
+      var X = 30, IW = 940, rowH = 28;
+      var notes = s.bank ? 1 : 0;
+      var H = 30 + 80 + 152 + 14 + 40 + 14 + 30 + nRows * rowH + 32 + 30 + notes * 24 + 50;
+      var c = newDocCanvas(H), g = c.g;
+      var color = '#333', tint = '#f2f2f2';
+      var y = 30;
+      g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold 30px ' + DOC_FONT; g.fillText('거 래 명 세 서', X + IW / 2, y + 22);
+      g.font = '14px ' + DOC_FONT; g.fillText('(공급받는자용)', X + IW / 2, y + 50);
+      var dt = ymdParts(opt.date);
+      g.textAlign = 'left'; g.font = '14px ' + DOC_FONT;
+      g.fillText('작성일자: ' + dt.y + '년 ' + dt.m + '월 ' + dt.d + '일', X, y + 66);
+      g.textAlign = 'right'; g.fillText('No. ' + (q.no || ''), X + IW, y + 66);
+      y += 80;
+      dParty(g, X, y, IW / 2, '공급자', sellerOf(), color, tint, stamp);
+      dParty(g, X + IW / 2, y, IW / 2, '공급받는자', buyerOf(q), color, tint, null);
+      y += 152 + 14;
+      dCell(g, X, y, 220, 40, '합계금액 (공급가액+세액)', { align: 'center', size: 13, fill: tint, bold: true });
+      dCell(g, X + 220, y, IW - 220, 40, '일금 ' + C.toKoreanMoney(calc.total) + '원정  (₩' + C.fmt(calc.total) + ')', { bold: true, size: 16 });
+      y += 40 + 14;
+      var cols = [[40, 'No'], [260, '품목'], [160, '규격'], [110, '수량'], [110, '단가'], [140, '공급가액'], [120, '세액']];
+      var cx = X;
+      cols.forEach(function (col) { dCell(g, cx, y, col[0], 30, col[1], { align: 'center', size: 13, fill: tint, bold: true }); cx += col[0]; });
+      y += 30;
+      for (var r = 0; r < nRows; r++) {
+        var ln = lines[r];
+        var vals = ln ? [String(r + 1), ln.name, ln.spec, ln.qtyText, ln.unitPrice ? C.fmt(ln.unitPrice) : '', C.fmt(ln.supply), C.fmt(ln.vat)] : ['', '', '', '', '', '', ''];
+        cx = X;
+        cols.forEach(function (col, i) {
+          dCell(g, cx, y, col[0], rowH, vals[i], { size: 12, align: i === 0 ? 'center' : i >= 3 ? 'right' : 'left' });
+          cx += col[0];
+        });
+        y += rowH;
+      }
+      var wLabel = 40 + 260 + 160 + 110 + 110;
+      dCell(g, X, y, wLabel, 32, '합   계', { align: 'center', bold: true, size: 14, fill: tint });
+      dCell(g, X + wLabel, y, 140, 32, C.fmt(calc.supply), { align: 'right', bold: true, size: 14 });
+      dCell(g, X + wLabel + 140, y, 120, 32, C.fmt(calc.vat), { align: 'right', bold: true, size: 14 });
+      g.lineWidth = 2; g.strokeStyle = '#111'; g.strokeRect(X, y - nRows * rowH - 30, IW, nRows * rowH + 30 + 32);
+      y += 32 + 30;
+      g.fillStyle = '#111'; g.textBaseline = 'middle'; g.font = '14px ' + DOC_FONT;
+      if (s.bank) { g.textAlign = 'left'; g.fillText('입금계좌: ' + s.bank, X, y); y += 24; }
+      g.textAlign = 'right'; g.fillText('인수자 :                              (인)', X + IW, y + 10);
+      g.fillRect(X + IW - 250, y + 22, 200, 1);
+      return c.cv;
+    });
+  }
+
+  function drawDoc(kind, q, calc) {
+    return kind === 'tax' ? drawTaxInvoice(q, calc, docOpt) : drawStatement(q, calc, docOpt);
+  }
+
+  function renderDocPreview(q, calc, id) {
+    if (!docOpt.date) docOpt.date = S.today();
+    var kind = previewDoc, title = kind === 'tax' ? '세금계산서' : '거래명세서';
+    var buyer = buyerOf(q), seller = sellerOf();
+    var missing = [];
+    if (!buyer.bizNo) missing.push('거래처 사업자번호');
+    if (kind === 'tax' && !buyer.ceo) missing.push('거래처 대표자');
+    if (!seller.bizType || !seller.bizItem) missing.push('우리 회사 업태·종목(설정)');
+    view.innerHTML =
+      '<div class="preview-bar">' +
+      '<a class="btn" href="#quote-' + q.id + '">← 수정</a>' + docTabs() +
+      '<label class="doc-opt">작성일자 <input type="date" id="dDate" value="' + esc(docOpt.date) + '"></label>' +
+      (kind === 'tax' ? '<select id="dCopy" class="doc-opt"><option value="buyer">공급받는자 보관용(파랑)</option><option value="seller">공급자 보관용(빨강)</option></select>' +
+        '<select id="dRec" class="doc-opt"><option>청구</option><option>영수</option></select>' : '') +
+      '</div>' +
+      '<div class="preview-bar">' +
+      (S.isOnlineHost() ? '' : '<button class="btn" id="pPrint">인쇄</button>') +
+      '<button class="btn primary" id="pPdf">PDF 저장</button>' +
+      '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
+      (window.ClipboardItem ? '<button class="btn" id="pCopy">이미지 복사</button>' : '') +
+      '</div>' +
+      (missing.length ? '<div class="card doc-warn">비어 있는 칸: ' + esc(missing.join(', ')) + ' — ' +
+        (buyer.bizNo && buyer.ceo ? '' : '<a href="#customers">거래처</a>에서 ') + (seller.bizType && seller.bizItem ? '' : '<a href="#config">설정</a>에서 ') + '입력하면 양식에 채워집니다.</div>' : '') +
+      (kind === 'tax' ? '<p class="small muted no-print">종이로 주고받는 참고용 양식입니다. 국세청 전자세금계산서 발행·신고는 홈택스에서 하세요.</p>' : '') +
+      '<div class="paper doc-paper" id="paper"><div class="muted">양식을 만드는 중…</div></div>';
+    bindDocTabs(id);
+    if ($('#dCopy')) { $('#dCopy').value = docOpt.copy; $('#dRec').value = docOpt.receipt; }
+    function redraw() {
+      drawDoc(kind, q, calc).then(function (cv) {
+        var paper = $('#paper'); if (!paper) return;
+        paper.innerHTML = '';
+        var img = new Image(); img.alt = title; img.src = cv.toDataURL('image/png');
+        paper.appendChild(img);
+        fitPaper();
+      });
+    }
+    $('#dDate').addEventListener('change', function () { docOpt.date = this.value || S.today(); redraw(); });
+    if ($('#dCopy')) {
+      $('#dCopy').addEventListener('change', function () { docOpt.copy = this.value; redraw(); });
+      $('#dRec').addEventListener('change', function () { docOpt.receipt = this.value; redraw(); });
+    }
+    redraw();
+    var fileBase = title + '_' + q.no + '_' + q.customerName.replace(/[\\/:*?"<>|]/g, '');
+    var pr = $('#pPrint');
+    if (pr) pr.addEventListener('click', function () { window.print(); });
+    $('#pPdf').addEventListener('click', function () {
+      drawDoc(kind, q, calc).then(function (cv) { return download(fileBase + '.pdf', canvasToPdf(cv)); })
+        .then(function (ok) { if (ok) toast('PDF를 저장했습니다'); });
+    });
+    $('#pImage').addEventListener('click', function () {
+      drawDoc(kind, q, calc).then(function (cv) { return new Promise(function (res) { cv.toBlob(res); }); })
+        .then(function (b) { return download(fileBase + '.png', b); })
+        .then(function (ok) { if (ok) toast('이미지를 저장했습니다'); });
+    });
+    var cp = $('#pCopy');
+    if (cp) cp.addEventListener('click', function () {
+      drawDoc(kind, q, calc).then(function (cv) {
+        cv.toBlob(function (b) {
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': b })])
+            .then(function () { toast('복사했습니다. 카카오톡 대화창에 Ctrl+V로 붙여넣으세요.'); })
+            .catch(function () { uiAlert('이 브라우저에서는 이미지 복사가 막혀 있습니다. [이미지 저장]을 사용하세요.'); });
+        });
+      });
+    });
   }
 
   /* ---------- CSV ---------- */
@@ -1303,6 +1591,10 @@
       '<label class="f">담당자<input name="person" value="' + v(x.person) + '"></label>' +
       '<label class="f">연락처<input name="phone" value="' + v(x.phone) + '"></label>' +
       '<label class="f">사업자번호<input name="bizNo" value="' + v(x.bizNo) + '"></label>' +
+      '<label class="f">대표자<input name="ceo" value="' + v(x.ceo) + '"></label>' +
+      '<label class="f">업태<input name="bizType" value="' + v(x.bizType) + '"></label>' +
+      '<label class="f">종목<input name="bizItem" value="' + v(x.bizItem) + '"></label>' +
+      '<label class="f" style="grid-column:1/-1">사업장 주소<input name="address" value="' + v(x.address) + '"></label>' +
       '<label class="f">등급<select name="grade">' + Object.keys(D.settings.grades).map(function (g) {
         return '<option value="' + esc(g) + '"' + (g === x.grade ? ' selected' : '') + '>' + esc(g) + ' (' + D.settings.grades[g] + '%)</option>';
       }).join('') + '</select></label>' +
@@ -1315,6 +1607,7 @@
         if (D.customers.some(function (o) { return o.name === name && o !== c; })) { uiAlert('같은 상호의 거래처가 이미 있습니다.'); return false; }
         var n = {
           code: f.code.value.trim(), name: name, person: f.person.value.trim(), phone: f.phone.value.trim(), bizNo: f.bizNo.value.trim(),
+          ceo: f.ceo.value.trim(), bizType: f.bizType.value.trim(), bizItem: f.bizItem.value.trim(), address: f.address.value.trim(),
           grade: f.grade.value, discount: f.discount.value === '' ? '' : C.num(f.discount.value), memo: f.memo.value.trim()
         };
         if (isNew) { n.id = S.uid(); D.customers.push(n); } else Object.assign(c, n);
@@ -1361,6 +1654,9 @@
       '<div class="row" style="margin-top:10px"><label class="f grow">주소<input name="address" value="' + v(s.address) + '"></label>' +
       '<label class="f">전화<input name="phone" value="' + v(s.phone) + '"></label>' +
       '<label class="f">팩스<input name="fax" value="' + v(s.fax) + '"></label></div>' +
+      '<div class="row" style="margin-top:10px"><label class="f">업태<input name="bizType" value="' + v(s.bizType) + '" placeholder="예: 도소매"></label>' +
+      '<label class="f">종목<input name="bizItem" value="' + v(s.bizItem) + '" placeholder="예: 목재"></label>' +
+      '<span class="small muted" style="align-self:end">거래명세서·세금계산서에 인쇄됩니다</span></div>' +
       '<div class="row" style="margin-top:10px"><label class="f grow">입금계좌<input name="bank" value="' + v(s.bank) + '"></label></div>' +
       '<div class="row" style="margin-top:14px">' +
       imgField('logo', '로고', s.logo) + imgField('stamp', '직인(도장)', s.stamp) +
@@ -1390,7 +1686,8 @@
       '</fieldset></form>' +
       '<div class="card"><h2 style="margin-top:0">백업과 복원</h2>' +
       '<p class="small muted">' + (S.mode === 'db'
-        ? '모든 데이터는 온라인(Claude)에 저장되어 PC·태블릿·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.'
+        ? '모든 데이터는 온라인(' + (S.backend === 'firebase' ? 'Firebase · ' + esc(S.userEmail()) : 'Claude') + ')에 저장되어 PC·노트북·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.' +
+          (S.backend === 'firebase' ? ' <button class="btn" id="logoutBtn" type="button">로그아웃</button>' : '')
         : '모든 데이터는 이 컴퓨터의 이 브라우저 안에만 저장됩니다. 브라우저 기록을 지우거나 다른 PC를 쓰면 보이지 않으니, 일주일에 한 번 이상 백업 파일을 내려받아 USB나 클라우드에 보관하세요.') + '</p>' +
       '<div class="row"><button class="btn primary" id="bExport">백업 파일 내려받기</button>' +
       '<button class="btn" id="bImport"' + (locked ? ' disabled' : '') + '>백업 파일로 복원</button>' +
@@ -1413,13 +1710,17 @@
     $('#sForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var f = e.target;
-      ['companyName', 'ceo', 'bizNo', 'address', 'phone', 'fax', 'bank', 'notes', 'adminPin', 'roundMode', 'vatMode'].forEach(function (k) { s[k] = f[k].value; });
+      ['companyName', 'ceo', 'bizNo', 'address', 'phone', 'fax', 'bizType', 'bizItem', 'bank', 'notes', 'adminPin', 'roundMode', 'vatMode'].forEach(function (k) { s[k] = f[k].value; });
       s.divisor = C.num(f.divisor.value) || 3240;
       s.roundUnit = Number(f.roundUnit.value);
       s.validDays = Number(f.validDays.value) || 7;
       grades.forEach(function (g) { s.grades[g] = C.num(f['grade_' + g].value); });
       s.logo = pending.logo; s.stamp = pending.stamp;
       if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
+    });
+    var lo = $('#logoutBtn');
+    if (lo) lo.addEventListener('click', function () {
+      uiConfirm('로그아웃할까요? 다시 쓰려면 구글로 로그인해야 합니다.', '로그아웃').then(function (ok) { if (ok) S.signOut(); });
     });
     $('#bExport').addEventListener('click', function () {
       download('근우드견적_백업_' + S.today().replace(/-/g, '') + '.json', JSON.stringify(D, null, 1), 'application/json')
@@ -1459,7 +1760,7 @@
     if (!syncEl) return;
     var map = {
       local: ['이 PC에 저장', 'local'], saving: ['저장 중…', 'saving'], saved: ['온라인 저장됨', 'ok'],
-      failed: ['저장 실패', 'bad'], offline: ['온라인 연결 안 됨 · 이 기기에만 저장', 'bad']
+      failed: ['저장 실패', 'bad'], login: ['로그인 필요', 'saving'], offline: ['온라인 연결 안 됨 · 이 기기에만 저장', 'bad']
     };
     var m = map[state] || map.local;
     syncEl.textContent = m[0];
@@ -1472,11 +1773,29 @@
     if (current === 'quote' || document.querySelector('dialog[open]')) return;
     route(true);
   });
+  S.on('login', function () {
+    setSync('login');
+    view.innerHTML = '<div class="card login-card">' +
+      '<h1>근우드 견적</h1>' +
+      '<p>컴퓨터·노트북·휴대폰에서 같은 견적을 보려면 구글 계정으로 로그인하세요.<br>처음 한 번만 하면 됩니다.</p>' +
+      '<button class="btn primary" id="loginBtn">Google로 로그인</button>' +
+      '<p class="small muted" id="loginMsg"></p></div>';
+    $('#loginBtn').addEventListener('click', function () {
+      $('#loginMsg').textContent = '로그인 창을 여는 중…';
+      S.signIn().catch(function (err) {
+        var c = err && err.code;
+        $('#loginMsg').textContent = c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request' ? '로그인을 취소했습니다.'
+          : c === 'auth/unauthorized-domain' ? 'Firebase에 이 주소가 허용 도메인으로 등록되지 않았습니다.'
+          : '로그인하지 못했습니다. (' + (c || '알 수 없는 오류') + ')';
+      });
+    });
+  });
   view.innerHTML = '<div class="card muted">데이터를 불러오는 중…</div>';
   S.init().then(function (data) {
     D = data;
     applyMode();
     route();
+    if (S.onlineProblem === 'error') uiAlert('온라인 저장소에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침하세요. 지금은 이 기기에만 저장됩니다.');
     if (S.onlineProblem === 'signin') uiAlert('온라인 저장소에 연결하지 못했습니다. claude.ai에 로그인한 상태로 열어야 견적이 온라인에 저장됩니다. 지금은 이 기기에만 저장됩니다.');
   });
 })();

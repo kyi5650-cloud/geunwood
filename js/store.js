@@ -27,6 +27,8 @@
       address: '주소를 입력하세요',
       phone: '000-0000-0000',
       fax: '',
+      bizType: '도소매',
+      bizItem: '목재',
       bank: '○○은행 000-000-000000 (예금주: 근우드)',
       logo: '',
       stamp: '',
@@ -79,7 +81,7 @@
   var synced = {};          /* 온라인에 마지막으로 저장된 문서들: 경로 → JSON */
   var queue = Promise.resolve();
   var pending = 0;
-  var listeners = { change: [], status: [], error: [] };
+  var listeners = { change: [], status: [], error: [], login: [] };
   S.on = function (ev, fn) { listeners[ev].push(fn); };
   function emit(ev, arg) { listeners[ev].forEach(function (fn) { try { fn(arg); } catch (e) { /* 무시 */ } }); }
 
@@ -138,6 +140,8 @@
       pending--; emit('status', 'failed');
       var code = err && err.code;
       var msg = code === 'quota_exceeded' ? '온라인 저장 공간이 가득 찼습니다. 백업 후 오래된 견적을 정리하세요.'
+        : code === 'permission-denied' ? '저장 권한이 없습니다. 로그인 상태와 Firebase 보안 규칙을 확인하세요.'
+        : code === 'resource-exhausted' ? '오늘 쓸 수 있는 무료 저장 횟수를 다 썼습니다. 내일 다시 저장됩니다.'
         : code === 'invalid_argument' ? '저장 권한이 없거나 저장할 수 없는 내용입니다. (보기 전용으로 공유받은 경우 저장되지 않습니다)'
         : '온라인 저장에 실패했습니다. 인터넷 연결을 확인하고 다시 저장하세요.';
       emit('error', msg);
@@ -228,9 +232,63 @@
   };
 
   /* 시작: Claude 링크로 열렸으면 온라인 저장소, 아니면 이 PC 저장소 */
+  /* ---------- Firebase (GitHub 주소에서 쓸 때) ---------- */
+  var FB_VER = '10.14.1';
+  var fbUser = null;
+  S.backend = 'local';
+  S.useFirebase = function () {
+    return !!(g.FIREBASE_CONFIG && g.FIREBASE_CONFIG.apiKey) && /^https?:$/.test(location.protocol) && !S.isOnlineHost() && !/[?&]local=1/.test(location.search);
+  };
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var el = document.createElement('script');
+      el.src = src; el.onload = res; el.onerror = function () { rej({ code: 'sdk' }); };
+      document.head.appendChild(el);
+    });
+  }
+  function firebaseDb() {
+    var base = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
+    return loadScript(base + 'firebase-app-compat.js').then(function () {
+      return Promise.all([loadScript(base + 'firebase-auth-compat.js'), loadScript(base + 'firebase-firestore-compat.js')]);
+    }).then(function () {
+      if (!firebase.apps.length) firebase.initializeApp(g.FIREBASE_CONFIG);
+      var fs = firebase.firestore();
+      try { fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}); } catch (e) {}
+      /* 로그인될 때까지 기다림 — 안 되어 있으면 화면에 로그인 버튼 표시 */
+      return new Promise(function (res) {
+        var asked = false;
+        firebase.auth().onAuthStateChanged(function (u) {
+          if (u && !fbUser) { fbUser = u; res(u); }
+          else if (!u && !fbUser && !asked) { asked = true; emit('login'); }
+          else if (!u && fbUser) { location.reload(); }
+        });
+      }).then(function (u) {
+        var root = 'users/' + u.uid + '/';
+        return {
+          doc: function (path) { return fs.doc(root + path); },
+          collection: function (c) { return fs.collection(root + c); }
+        };
+      });
+    });
+  }
+  S.signIn = function () {
+    var auth = firebase.auth(), provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    return auth.signInWithPopup(provider).catch(function (err) {
+      var c = err && err.code;
+      if (c === 'auth/popup-blocked' || c === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(provider);
+      throw err;
+    });
+  };
+  S.signOut = function () { return firebase.auth().signOut(); };
+  S.userEmail = function () { return fbUser ? (fbUser.email || '') : ''; };
+
   S.init = function () {
-    if (!S.isOnlineHost()) { emit('status', 'local'); return Promise.resolve(S.load()); }
-    return withTimeout(window.claude.use('db'), 12000).then(function (handle) {
+    var handleP;
+    if (S.isOnlineHost()) { S.backend = 'claude'; handleP = withTimeout(window.claude.use('db'), 12000); }
+    else if (S.useFirebase()) { S.backend = 'firebase'; handleP = firebaseDb(); }
+    else { emit('status', 'local'); return Promise.resolve(S.load()); }
+    return handleP.then(function (handle) {
       if (!handle) throw { code: 'no_db' };
       db = handle;
       var reads = COLS.map(function (c) { return db.collection(c).get(); });
@@ -262,8 +320,16 @@
         }
       }, function () { emit('status', 'failed'); });
       emit('status', 'saved');
+      /* Firebase를 처음 쓰는 경우: 예시 데이터로 시작 */
+      if (S.backend === 'firebase' && !st.exists && !data.products.length && !data.customers.length && !data.quotes.length) {
+        var sample = normalize(S.sampleData());
+        COLS.forEach(function (c) { data[c] = sample[c]; });
+        data.settings = sample.settings;
+        S.save();
+      }
       return data;
     }).catch(function (err) {
+      S.backend = 'local';
       S.mode = 'local';
       S.onlineProblem = err && err.code === 'no_db' ? 'signin' : 'error';
       emit('status', 'offline');

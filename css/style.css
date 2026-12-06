@@ -251,3 +251,21 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .modal-actions { display: flex; flex-direction: row-reverse; justify-content: flex-start; gap: 8px; }
 .btn.danger.primary { background: #b3412e; border-color: #b3412e; color: #fff; }
 @media print { .sync { display: none !important; } }
+
+/* 로그인 화면 */
+.login-card { max-width: 440px; margin: 60px auto; text-align: center; padding: 36px 28px; }
+.login-card h1 { margin-top: 0; }
+.login-card p { line-height: 1.7; word-break: keep-all; }
+.login-card .btn { font-size: 16px; padding: 12px 22px; margin: 8px 0; }
+
+/* 문서 종류 탭 (견적서 / 거래명세서 / 세금계산서) */
+.doc-tabs { display: inline-flex; border: 1px solid var(--line, #d9cfc2); border-radius: 10px; overflow: hidden; }
+.doc-tab { border: none; background: #fff; padding: 8px 14px; font: inherit; cursor: pointer; color: #5a4632; }
+.doc-tab + .doc-tab { border-left: 1px solid var(--line, #d9cfc2); }
+.doc-tab.on { background: var(--head, #3b2717); color: #fff; font-weight: 700; }
+.doc-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.doc-opt input, select.doc-opt { padding: 6px 8px; }
+.doc-warn { background: #fff7e6; border-color: #f0d49a; font-size: 14px; }
+.paper.doc-paper { padding: 0; }
+.paper.doc-paper img { display: block; width: 100%; height: auto; }
+@media print { .doc-warn, .doc-tabs, .doc-opt { display: none !important; } }
