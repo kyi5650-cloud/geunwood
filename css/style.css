@@ -358,3 +358,14 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 .join-steps { background: var(--wood-tint); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13px; }
 .join-steps p { margin: 6px 0 0; }
 @media (max-width: 760px) { .join-qr { display: none; } }
+
+/* 앱 설치 안내 띠 */
+.install-bar {
+  position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 50;
+  display: flex; align-items: center; gap: 10px;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 10px 10px 12px;
+  box-shadow: 0 8px 28px rgba(40,25,10,.22); font-size: 13px; line-height: 1.35;
+}
+.install-bar img { width: 40px; height: 40px; border-radius: 10px; flex: none; }
+.install-bar span { flex: 1; }
+.install-bar .btn.link { font-size: 16px; color: var(--quiet); }

@@ -1908,6 +1908,10 @@
         '<div class="join-qr"><div id="shopQr"></div><p class="small">휴대폰 카메라로 이 QR코드를 찍으면<br>바로 연결됩니다. (직원 휴대폰도 같음)</p></div>' +
         '<p class="small" style="margin:12px 0 4px"><b>연결된 기기</b></p><div id="devList" class="small muted">확인 중…</div>' +
         '<div class="row" style="margin-top:10px"><button class="btn link" id="leaveShop" type="button">이 기기 연결 해제</button></div></div>' : '') +
+      (canPwa ? '<div class="card"><h2 style="margin-top:0">휴대폰 앱으로 설치</h2>' +
+        (isStandalone() ? '<p class="small">지금 앱으로 실행 중입니다. ✔</p>' :
+        '<p class="small">휴대폰 홈 화면에 "근우드 견적" 아이콘을 만들어, 앱처럼 눌러서 바로 엽니다. (설치비·가입 없음)</p>' +
+        '<button class="btn primary" type="button" id="installApp">앱으로 설치</button>') + '</div>' : '') +
       '<div class="card"><h2 style="margin-top:0">백업과 복원</h2>' +
       '<p class="small muted">' + (S.mode === 'db'
         ? '모든 데이터는 온라인(' + (S.backend === 'firebase' ? 'Firebase' : 'Claude') + ')에 저장되어 PC·노트북·휴대폰 어디서 열어도 같은 내용이 보입니다. 그래도 한 달에 한 번은 백업 파일을 내려받아 보관하세요.'
@@ -1941,6 +1945,7 @@
       s.logo = pending.logo; s.stamp = pending.stamp;
       if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
     });
+    if ($('#installApp')) $('#installApp').addEventListener('click', installApp);
     if ($('#copyShopLink')) {
       $('#copyShopLink').addEventListener('click', function () { copyText(S.shopLink(), '가게 연결 링크를 복사했습니다. 카톡 "나에게 보내기"나 직원에게 붙여넣으세요.'); });
       if ($('#sendShopLink')) $('#sendShopLink').addEventListener('click', function () {
@@ -2035,6 +2040,44 @@
       });
     });
   });
+  /* ===== 휴대폰 앱으로 설치 (홈 화면 아이콘) ===== */
+  var installEvt = null;
+  var isStandalone = function () { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; };
+  var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+  var canPwa = /^https:$/.test(location.protocol) && !S.isOnlineHost();
+  if (canPwa && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; showInstallBar(); });
+  window.addEventListener('appinstalled', function () { installEvt = null; var b = $('#installBar'); if (b) b.remove(); toast('앱으로 설치했습니다. 홈 화면의 아이콘을 누르세요.'); });
+  function installApp() {
+    if (installEvt) {
+      installEvt.prompt();
+      installEvt.userChoice.then(function () { installEvt = null; var b = $('#installBar'); if (b) b.remove(); });
+    } else if (isIOS) {
+      uiAlert('아이폰은 이렇게 설치합니다.
+
+1. 사파리 아래쪽 [공유] 버튼(네모에 화살표)을 누르세요.
+2. [홈 화면에 추가]를 누르세요.
+3. 홈 화면의 "근우드 견적" 아이콘으로 여세요.
+
+※ 아이폰은 앱을 처음 열 때 한 번 더 연결이 필요합니다. 그때 가게 연결 링크를 붙여넣으세요.');
+    } else {
+      uiAlert('크롬 오른쪽 위 [⋮] 메뉴 → [홈 화면에 추가] 또는 [앱 설치]를 누르세요.');
+    }
+  }
+  function showInstallBar() {
+    if (!canPwa || isStandalone() || $('#installBar') || localStorage.getItem('wq.installHide') === '1') return;
+    if (!installEvt && !isIOS) return;
+    if (!window.matchMedia || !matchMedia('(max-width: 900px)').matches) return;
+    var bar = document.createElement('div');
+    bar.id = 'installBar'; bar.className = 'install-bar no-print';
+    bar.innerHTML = '<img src="icons/icon-192.png" alt=""><span><b>앱으로 설치</b><br>홈 화면 아이콘으로 바로 열 수 있어요</span>' +
+      '<button class="btn primary" type="button" id="installGo">설치</button><button class="btn link" type="button" id="installX" aria-label="닫기">✕</button>';
+    document.body.appendChild(bar);
+    $('#installGo').addEventListener('click', installApp);
+    $('#installX').addEventListener('click', function () { try { localStorage.setItem('wq.installHide', '1'); } catch (e) {} bar.remove(); });
+  }
+  if (isIOS) setTimeout(showInstallBar, 1500);
+
   view.innerHTML = '<div class="card muted">데이터를 불러오는 중…</div>';
   S.init().then(function (data) {
     D = data;
