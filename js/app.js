@@ -550,7 +550,7 @@
   }
 
   function deviceName(ua) {
-    var os = /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? (/Mobile/.test(ua) ? '안드로이드 휴대폰' : '안드로이드 태블릿') : /Windows/.test(ua) ? '윈도우 PC' : /Mac OS/.test(ua) ? '맥' : '기기';
+    var os = /iPhone/.test(ua) ? '아이폰' : /iPad/.test(ua) ? '아이패드' : /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? '윈도우 PC' : /Mac OS/.test(ua) ? '맥' : '기기';
     var br = /KAKAOTALK/i.test(ua) ? '카카오톡' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Claude\//.test(ua) ? 'Claude 앱' : /Edg\//.test(ua) ? '엣지' : /CriOS|Chrome\//.test(ua) ? '크롬' : /Safari\//.test(ua) ? '사파리' : '';
     return os + (br ? ' · ' + br : '');
   }
