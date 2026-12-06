@@ -267,9 +267,13 @@
   }
   function ensureMember(v) {
     var ref = fs.doc('shops/' + v.s + '/members/' + fbUser.uid);
+    function join() { return ref.set({ key: v.k, joinedAt: new Date().toISOString(), device: (navigator.userAgent || '').slice(0, 120) }); }
+    /* 이미 연결된 기기면 읽기가 되고, 아직이면 읽기가 막힘(권한 없음) → 그때 연결 */
     return ref.get().then(function (snap) {
-      if (snap.exists) return;
-      return ref.set({ key: v.k, joinedAt: new Date().toISOString(), device: (navigator.userAgent || '').slice(0, 120) });
+      if (!snap.exists) return join();
+    }, function (err) {
+      if (err && err.code === 'permission-denied') return join();
+      throw err;
     });
   }
   function firebaseDb() {
@@ -305,8 +309,12 @@
           collection: function (c) { return fs.collection(root + c); }
         };
       }, function (err) {
-        try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 무시 */ }
-        throw { code: 'badlink', cause: err };
+        /* 열쇠가 틀린 링크일 때만 기억을 지움 (인터넷 끊김 등은 그대로 둠) */
+        if (err && err.code === 'permission-denied') {
+          try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 무시 */ }
+          throw { code: 'badlink', cause: err };
+        }
+        throw err;
       });
     });
   }
