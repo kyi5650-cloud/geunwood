@@ -1973,10 +1973,42 @@
       if (xs.length < 20) return kind === 'stamp' ? '' : dataUrl;   /* 그림을 못 찾으면 원본 그대로 */
       g.putImageData(id, 0, 0);
 
-      /* 잘라낼 범위: 튀는 점은 빼고 (양 끝 0.5% 제외) */
-      xs.sort(function (a, b) { return a - b; }); ys.sort(function (a, b) { return a - b; });
-      var cut = Math.floor(xs.length * 0.005);
-      var x0 = xs[cut], x1 = xs[xs.length - 1 - cut], y0 = ys[cut], y1 = ys[ys.length - 1 - cut];
+      var x0, x1, y0, y1;
+      if (kind === 'stamp') {
+        /* 도장: 화면 속 다른 빨간 점은 버리고, 가장 큰 빨간 덩어리(=도장)만 찾음
+           사진을 작은 칸(격자)으로 나눠 이웃한 칸끼리 묶은 뒤, 점이 가장 많은 묶음 선택 */
+        var cs = Math.max(2, Math.round(Math.max(w, h) / 120)), gw = Math.ceil(w / cs), gh = Math.ceil(h / cs);
+        var cnt = new Int32Array(gw * gh), lab = new Int32Array(gw * gh), n;
+        for (n = 0; n < xs.length; n++) cnt[Math.floor(ys[n] / cs) * gw + Math.floor(xs[n] / cs)]++;
+        var best = { size: 0 }, cur = 0;
+        for (n = 0; n < gw * gh; n++) {
+          if (!cnt[n] || lab[n]) continue;
+          cur++; var st = [n], box = { size: 0, a: gw, b: 0, c: gh, d: 0 }; lab[n] = cur;
+          while (st.length) {
+            var q = st.pop(), qx = q % gw, qy = (q - qx) / gw;
+            box.size += cnt[q];
+            if (qx < box.a) box.a = qx; if (qx > box.b) box.b = qx; if (qy < box.c) box.c = qy; if (qy > box.d) box.d = qy;
+            /* 2칸 이내 이웃까지 같은 덩어리로 봄 (도장 글자 사이 빈틈 허용) */
+            for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+              var nx = qx + dx, ny = qy + dy;
+              if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+              var k2 = ny * gw + nx;
+              if (cnt[k2] && !lab[k2]) { lab[k2] = cur; st.push(k2); }
+            }
+          }
+          if (box.size > best.size) best = box;
+        }
+        x0 = best.a * cs; x1 = Math.min(w - 1, (best.b + 1) * cs - 1); y0 = best.c * cs; y1 = Math.min(h - 1, (best.d + 1) * cs - 1);
+        /* 도장 밖의 빨간 점은 지움 */
+        g.putImageData(id, 0, 0);
+        var keep = g.getImageData(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        g.clearRect(0, 0, w, h); g.putImageData(keep, x0, y0);
+      } else {
+        /* 로고: 튀는 점은 빼고 (양 끝 0.5% 제외) */
+        xs.sort(function (a, b) { return a - b; }); ys.sort(function (a, b) { return a - b; });
+        var cut = Math.floor(xs.length * 0.005);
+        x0 = xs[cut]; x1 = xs[xs.length - 1 - cut]; y0 = ys[cut]; y1 = ys[ys.length - 1 - cut];
+      }
       var bw = x1 - x0 + 1, bh = y1 - y0 + 1, m = Math.round(Math.max(bw, bh) * 0.04);
       var outW = bw + m * 2, outH = bh + m * 2;
       if (kind === 'stamp') outW = outH = Math.max(outW, outH);   /* 도장은 정사각형 */
