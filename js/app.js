@@ -1941,14 +1941,15 @@
       '<label class="f" style="max-width:220px">PIN (비우면 사용 안 함)<input name="adminPin" type="password" autocomplete="new-password" value="' + v(s.adminPin) + '"></label></div>' +
       '<div class="row" style="justify-content:flex-end;margin-bottom:24px"><button class="btn primary" type="submit">설정 저장</button></div>' +
       '</fieldset></form>' +
-      (S.canShare && S.canShare() ? '<div class="card"><h2 style="margin-top:0">기기·직원 연결</h2>' +
-        '<p class="small">내 노트북·휴대폰이나 직원 휴대폰에서 아래 링크를 <b>한 번</b> 열면 연결됩니다. 그다음부터는 평소 주소로 열면 됩니다. 로그인은 필요 없습니다.</p>' +
-        '<p class="small" style="color:#b3412e">⚠ 이 링크를 가진 사람은 모든 견적·단가를 볼 수 있습니다. 나와 직원에게만 보내세요. (손님에게는 견적서 화면의 [손님에게 보낼 링크]를 보내세요)</p>' +
-        '<div class="row"><input id="shopLink" readonly class="grow" value="' + v(S.shopLink()) + '" style="font-size:12px">' +
-        '<button class="btn primary" id="copyShopLink" type="button">링크 복사</button>' +
-        (navigator.share ? '<button class="btn" id="sendShopLink" type="button">카톡 등으로 보내기</button>' : '') + '</div>' +
-        '<div class="join-qr"><div id="shopQr"></div><p class="small">휴대폰 카메라로 이 QR코드를 찍으면<br>바로 연결됩니다. (직원 휴대폰도 같음)</p></div>' +
-        '<p class="small" style="margin:12px 0 4px"><b>연결된 기기</b></p><div id="devList" class="small muted">확인 중…</div>' +
+      (S.canShare && S.canShare() ? '<div class="card" id="pwCard"><h2 style="margin-top:0">접속 비밀번호</h2>' +
+        '<p class="small">새 컴퓨터·휴대폰에서 처음 열 때 이 비밀번호를 <b>한 번</b> 넣으면 바로 연결됩니다. 그다음부터는 그냥 열립니다.</p>' +
+        '<p class="small" id="pwState">확인 중…</p>' +
+        (locked ? '<p class="small muted">비밀번호는 관리자 모드에서만 바꿀 수 있습니다.</p>' :
+        '<div class="row"><label class="f">새 비밀번호 (6자 이상)<input id="pwNew" type="password" autocomplete="new-password"></label>' +
+        '<label class="f">한 번 더<input id="pwNew2" type="password" autocomplete="new-password"></label>' +
+        '<button class="btn primary" id="pwSave" type="button">비밀번호 저장</button></div>' +
+        '<p class="small" style="color:#b3412e;margin-bottom:0">⚠ 이 비밀번호를 아는 사람은 모든 견적·단가를 볼 수 있습니다. 남에게 알려 주지 마세요.</p>') +
+        '<p class="small" style="margin:14px 0 4px"><b>연결된 기기</b></p><div id="devList" class="small muted">확인 중…</div>' +
         '<div class="row" style="margin-top:10px"><button class="btn link" id="leaveShop" type="button">이 기기 연결 해제</button></div></div>' : '') +
       (canPwa ? '<div class="card"><h2 style="margin-top:0">휴대폰 앱으로 설치</h2>' +
         (isStandalone() ? '<p class="small">지금 앱으로 실행 중입니다. ✔</p>' :
@@ -2038,19 +2039,33 @@
       if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
     });
     if ($('#installApp')) $('#installApp').addEventListener('click', installApp);
-    if ($('#copyShopLink')) {
-      $('#copyShopLink').addEventListener('click', function () { copyText(S.shopLink(), '가게 연결 링크를 복사했습니다. 카톡 "나에게 보내기"나 직원에게 붙여넣으세요.'); });
-      if ($('#sendShopLink')) $('#sendShopLink').addEventListener('click', function () {
-        navigator.share({ title: '근우드 견적 연결', text: '근우드 견적 프로그램 연결 링크 (한 번만 열면 됩니다)', url: S.shopLink() }).catch(function () {});
+    if ($('#pwCard')) {
+      /* 접속 비밀번호: 정해졌는지 보여 주고, 관리자는 새로 정하거나 바꿈 */
+      var showPwState = function () {
+        S.passwordInfo().then(function (at) {
+          $('#pwState').innerHTML = at ? '✔ 비밀번호가 정해져 있습니다. <span class="muted">(' + esc(String(at).slice(0, 10)) + ' 저장)</span>'
+            : '<b style="color:#b3412e">아직 비밀번호가 없습니다.</b> 아래에서 정해 주세요.';
+        }).catch(function () { $('#pwState').textContent = '상태를 불러오지 못했습니다.'; });
+      };
+      showPwState();
+      if ($('#pwSave')) $('#pwSave').addEventListener('click', function () {
+        var a = $('#pwNew').value, b = $('#pwNew2').value;
+        if (a.length < 6) { uiAlert('비밀번호는 6자 이상으로 정해 주세요.'); return; }
+        if (a !== b) { uiAlert('두 칸의 비밀번호가 다릅니다.'); return; }
+        $('#pwSave').disabled = true;
+        S.setPassword(a).then(function () {
+          $('#pwNew').value = ''; $('#pwNew2').value = '';
+          toast('접속 비밀번호를 저장했습니다'); showPwState();
+        }).catch(function () { uiAlert('저장하지 못했습니다. 인터넷 연결을 확인해 주세요.'); })
+          .then(function () { $('#pwSave').disabled = false; });
       });
-      showShopQr();
       S.listDevices().then(function (list) {
         $('#devList').innerHTML = list.length + '대 연결됨<br>' + list.map(function (d) {
           return '· ' + esc(deviceName(d.device)) + ' <span class="muted">(' + esc((d.joinedAt || '').slice(0, 10)) + ' 연결)</span>' + (d.me ? ' <b>← 지금 이 기기</b>' : '');
         }).join('<br>');
       }).catch(function () { $('#devList').textContent = '목록을 불러오지 못했습니다.'; });
       $('#leaveShop').addEventListener('click', function () {
-        uiConfirm('이 기기의 가게 연결을 해제할까요?\n데이터는 온라인에 그대로 남고, 연결 링크를 다시 열면 다시 연결됩니다.', '연결 해제').then(function (ok) { if (ok) S.leaveShop(); });
+        uiConfirm('이 기기의 가게 연결을 해제할까요?\n데이터는 온라인에 그대로 남고, 접속 비밀번호를 다시 넣으면 다시 연결됩니다.', '연결 해제').then(function (ok) { if (ok) S.leaveShop(); });
       });
     }
     $('#bExport').addEventListener('click', function () {
@@ -2108,17 +2123,35 @@
     setSync('login');
     view.innerHTML = '<div class="card login-card">' +
       '<h1>근우드 견적</h1>' +
-      '<p>이 기기는 아직 가게에 연결되지 않았습니다.</p>' +
-      '<div class="join-steps"><b>연결 방법 (둘 중 하나)</b>' +
-      '<p>① 컴퓨터에서 [설정 → 기기·직원 연결]의 <b>QR코드</b>를 휴대폰 카메라로 찍기</p>' +
-      '<p>② 받은 <b>가게 연결 링크</b>를 아래 칸에 붙여넣고 [연결]</p></div>' +
-      '<div class="row" style="margin-top:8px"><input id="joinText" class="grow" placeholder="연결 링크 붙여넣기" autocomplete="off">' +
-      '<button class="btn primary" id="joinBtn" type="button">연결</button></div>' +
-      '<p class="small muted" id="joinMsg"></p>' +
-      '<hr style="margin:20px 0;border:none;border-top:1px solid #eee">' +
-      '<p class="small muted">처음 사용하는 경우에만</p>' +
-      '<button class="btn" id="newShopBtn">새 가게 만들기</button>' +
-      '<p class="small muted" id="shopMsg"></p></div>';
+      '<p>접속 비밀번호를 넣어 주세요. <span class="muted">(이 기기에서 처음 한 번만)</span></p>' +
+      /* 비밀번호 칸: 한 번 맞히면 이 기기에 기억되어 다음부터는 바로 열림 */
+      '<form id="pwForm" class="row" style="margin-top:8px">' +
+      '<input id="pwInput" type="password" class="grow" placeholder="접속 비밀번호" autocomplete="current-password">' +
+      '<button class="btn primary" id="pwBtn" type="submit">열기</button></form>' +
+      '<p class="small" id="pwMsg" style="min-height:1.4em"></p>' +
+      '<details class="small muted" style="margin-top:18px"><summary>다른 방법</summary>' +
+      '<p style="margin:10px 0 4px">가게 연결 링크가 있으면 붙여넣기</p>' +
+      '<div class="row"><input id="joinText" class="grow" placeholder="연결 링크 붙여넣기" autocomplete="off">' +
+      '<button class="btn" id="joinBtn" type="button">연결</button></div>' +
+      '<p id="joinMsg"></p>' +
+      '<p style="margin:14px 0 4px">처음 사용하는 경우에만</p>' +
+      '<button class="btn" id="newShopBtn" type="button">새 가게 만들기</button>' +
+      '<p id="shopMsg"></p></details></div>';
+    setTimeout(function () { var i = $('#pwInput'); if (i) i.focus(); }, 50);
+    $('#pwForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var pw = $('#pwInput').value, msg = $('#pwMsg');
+      if (!pw) { msg.textContent = '비밀번호를 넣어 주세요.'; return; }
+      $('#pwBtn').disabled = true; msg.style.color = ''; msg.textContent = '확인 중…';
+      S.loginWithPassword(pw).then(function (ok) {
+        if (ok) { msg.textContent = '열었습니다. 불러오는 중…'; return; }
+        $('#pwBtn').disabled = false; msg.style.color = '#b3412e';
+        msg.textContent = '비밀번호가 맞지 않습니다. (아직 안 정했다면 연결된 기기의 설정 → 접속 비밀번호에서 먼저 정하세요)';
+      }).catch(function () {
+        $('#pwBtn').disabled = false; msg.style.color = '#b3412e';
+        msg.textContent = '확인하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+      });
+    });
     $('#joinBtn').addEventListener('click', function () {
       if (!S.joinWithText($('#joinText').value)) $('#joinMsg').textContent = '연결 링크가 아닙니다. 링크 전체(…#join=…)를 붙여넣어 주세요.';
     });

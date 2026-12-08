@@ -358,6 +358,49 @@
     location.reload();
     return true;
   };
+  /* ===== 접속 비밀번호 =====
+     비밀번호를 알아볼 수 없는 긴 글자(64자)로 바꿔서, 그 글자를 문서 이름으로 씀.
+     logins/<바꾼 글자> 안에 가게 번호·열쇠가 들어 있어, 비밀번호를 아는 기기만 찾아 들어갈 수 있음.
+     (비밀번호 자체는 어디에도 저장하지 않음. 일부러 느리게 계산해 남이 마구 맞혀 보기 어렵게 함) */
+  function passwordId(pw) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(String(pw)), 'PBKDF2', false, ['deriveBits']).then(function (key) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode('geunwood-login-v1'), iterations: 200000, hash: 'SHA-256' }, key, 256);
+    }).then(function (bits) {
+      return Array.prototype.map.call(new Uint8Array(bits), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    });
+  }
+  /* 처음 여는 기기: 비밀번호로 가게 찾기 → 맞으면 이 기기 연결 */
+  S.loginWithPassword = function (pw) {
+    return passwordId(pw).then(function (id) {
+      return fs.doc('logins/' + id).get();
+    }).then(function (snap) {
+      var x = snap.exists ? snap.data() : null;
+      if (!x || !x.s || !x.k) return false;
+      var v = { s: x.s, k: x.k };
+      writeShop(v);
+      if (shopResolve) shopResolve(v);
+      return true;
+    });
+  };
+  /* 관리자: 접속 비밀번호 정하기·바꾸기 (예전 비밀번호는 지움) */
+  S.setPassword = function (pw) {
+    if (!shop) return Promise.reject({ code: 'noshop' });
+    var infoRef = fs.doc('shops/' + shop.s + '/config/login');
+    return Promise.all([passwordId(pw), infoRef.get()]).then(function (r) {
+      var id = r[0], old = r[1].exists ? r[1].data().id : '';
+      return fs.doc('logins/' + id).set({ s: shop.s, k: shop.k, updatedAt: new Date().toISOString() }).then(function () {
+        if (old && old !== id) return fs.doc('logins/' + old).delete().catch(function () {});
+      }).then(function () {
+        return infoRef.set({ id: id, updatedAt: new Date().toISOString() });
+      });
+    });
+  };
+  /* 비밀번호가 정해져 있는지 (정한 날짜) */
+  S.passwordInfo = function () {
+    if (!shop) return Promise.resolve(null);
+    return fs.doc('shops/' + shop.s + '/config/login').get().then(function (d) { return d.exists ? d.data().updatedAt || '설정됨' : null; });
+  };
   /* 이 가게에 연결된 기기 목록 */
   S.listDevices = function () {
     if (!shop) return Promise.resolve([]);
