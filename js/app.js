@@ -1045,7 +1045,7 @@
       (q.customerPerson ? '<div>담당자: ' + esc(q.customerPerson) + (q.customerPhone ? ' (' + esc(q.customerPhone) + ')' : '') + '</div>' : '') +
       '<p style="margin-top:12px">아래와 같이 견적합니다.</p>' +
       '</div>' +
-      '<div>' + (s.logo ? '<div style="text-align:right;margin-bottom:6px"><img class="q-logo" src="' + s.logo + '" alt=""></div>' : '') +
+      '<div>' + (s.logo ? '<img class="q-logo" src="' + s.logo + '" alt="">' : '') +
       '<table class="sup">' +
       '<tr><th>등록번호</th><td colspan="3">' + esc(s.bizNo) + '</td></tr>' +
       '<tr><th>상호</th><td>' + esc(s.companyName) + '</td><th>대표</th><td class="stamp-cell">' + esc(s.ceo) + ' (인)' +
@@ -1141,7 +1141,15 @@
 
       g.font = 'bold 32px ' + font; g.textAlign = 'center';
       g.fillText('견 적 서', W / 2, 50);
-      if (logo) { var lh = 36, lw = Math.min(150, logo.width * lh / logo.height); g.drawImage(logo, W - pad - lw, 30, lw, lh); }
+      /* 로고 워터마크: 좌측 상단 가로 3cm × 세로 2cm 칸 안에 비율 유지, 흐리게(25%)
+         이미지 폭 900px = A4 210mm 기준 → 1mm ≈ 4.29px */
+      if (logo) {
+        var mm = W / 210, bw = 30 * mm, bh = 20 * mm, rr = Math.min(bw / logo.width, bh / logo.height);
+        var lw = logo.width * rr, lh = logo.height * rr;
+        g.globalAlpha = 0.25;
+        g.drawImage(logo, pad + (bw - lw) / 2, 10 + (bh - lh) / 2, lw, lh);
+        g.globalAlpha = 1;
+      }
 
       g.textAlign = 'left';
       g.font = 'bold 20px ' + font;

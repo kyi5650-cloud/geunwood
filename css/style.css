@@ -214,7 +214,9 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .paper table.lines td.num { text-align: right; white-space: nowrap; }
 .paper table.lines tfoot td { font-weight: 700; }
 .paper .q-notes { margin-top: 12px; white-space: pre-wrap; line-height: 1.6; }
-.paper .q-logo { max-height: 40px; max-width: 160px; }
+/* 로고 워터마크: 견적서 좌측 상단, 가로 3cm × 세로 2cm, 흐리게 */
+.paper { position: relative; }
+.paper .q-logo { position: absolute; left: 14mm; top: 10mm; width: 30mm; height: 20mm; object-fit: contain; opacity: .25; pointer-events: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
 .preview-bar { display: flex; gap: 8px; justify-content: center; margin-bottom: 16px; flex-wrap: wrap; }
 
