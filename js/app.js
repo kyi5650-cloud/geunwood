@@ -2205,5 +2205,31 @@
     if (S.onlineProblem === 'badlink') uiAlert('가게 연결 링크가 맞지 않거나 만료되었습니다. 사장님께 최신 링크를 다시 받아 열어 주세요. 지금은 이 기기에만 저장됩니다.');
     if (S.onlineProblem === 'error') uiAlert('온라인 저장소에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침하세요. 지금은 이 기기에만 저장됩니다.');
     if (S.onlineProblem === 'signin') uiAlert('온라인 저장소에 연결하지 못했습니다. claude.ai에 로그인한 상태로 열어야 견적이 온라인에 저장됩니다. 지금은 이 기기에만 저장됩니다.');
+    askPasswordIfNone();
   });
+
+  /* 연결된 기기인데 접속 비밀번호가 아직 없으면, 열 때 바로 정하는 창을 띄움
+     (다른 기기는 이 비밀번호로 처음 한 번 들어옴) */
+  function askPasswordIfNone() {
+    if (!(S.canShare && S.canShare())) return;
+    S.passwordInfo().then(function (at) {
+      if (at || document.querySelector('dialog[open]')) return;
+      dialog(
+        '<h2 style="margin-top:0">접속 비밀번호 정하기</h2>' +
+        '<p class="small">다른 컴퓨터·휴대폰에서 처음 열 때 넣을 비밀번호입니다. 한 번 정해 두면, 새 기기에서 이 비밀번호만 넣으면 바로 같은 자료가 열립니다.</p>' +
+        '<label class="f">비밀번호 (6자 이상)<input name="p1" type="password" autocomplete="new-password" required></label>' +
+        '<label class="f" style="margin-top:10px">한 번 더<input name="p2" type="password" autocomplete="new-password" required></label>' +
+        '<p class="small" style="color:#b3412e">⚠ 이 비밀번호를 아는 사람은 모든 견적·단가를 볼 수 있습니다.</p>' +
+        '<div class="actions"><button class="btn" value="cancel" formnovalidate>나중에</button><button class="btn primary" value="ok">저장</button></div>',
+        function (f) {
+          var a = f.p1.value, b = f.p2.value;
+          if (a.length < 6) { uiAlert('비밀번호는 6자 이상으로 정해 주세요.'); return false; }
+          if (a !== b) { uiAlert('두 칸의 비밀번호가 다릅니다.'); return false; }
+          S.setPassword(a).then(function () { toast('접속 비밀번호를 저장했습니다'); if (location.hash === '#config') route(true); })
+            .catch(function () { uiAlert('저장하지 못했습니다. 인터넷 연결을 확인하고 설정 → 접속 비밀번호에서 다시 정해 주세요.'); });
+        },
+        function (f) { setTimeout(function () { f.p1.focus(); }, 50); }
+      );
+    }).catch(function () { /* 확인 못 하면 조용히 넘어감 */ });
+  }
 })();
