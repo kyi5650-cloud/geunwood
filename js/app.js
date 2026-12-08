@@ -63,6 +63,49 @@
     return Promise.resolve(true);
   }
 
+  /* ===== 휴대폰: 이미지·PDF는 "내려받기" 대신 휴대폰 공유 창으로 =====
+     휴대폰 앱(홈 화면 아이콘)·삼성 인터넷은 임시 주소(blob) 내려받기를 못 해서
+     "지원하지 않는 파일 형식"이 뜸 → 공유 창(카카오톡·갤러리 저장)을 씀 */
+  var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+    (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+  function canShareFile(file) {
+    try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; }
+  }
+  /* 파일 내보내기: 컴퓨터는 바로 저장, 휴대폰은 공유 창 → 안 되면 화면에 크게 띄워 길게 눌러 저장 */
+  function saveOrShare(name, blob) {
+    if (!isMobile || S.isOnlineHost()) return download(name, blob);
+    var file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (!canShareFile(file)) return showFileSheet(name, blob, file, false);
+    return navigator.share({ files: [file], title: name }).then(function () { return true; }, function (err) {
+      if (err && err.name === 'AbortError') return false;          /* 사용자가 공유 창을 닫음 */
+      return showFileSheet(name, blob, file, true);                  /* 시간이 지나 막힘 등 → 버튼으로 다시 */
+    });
+  }
+  /* 화면에 파일 띄우기: 이미지는 길게 눌러 저장, [보내기·저장] 버튼으로 공유 창 다시 열기 */
+  function showFileSheet(name, blob, file, shareOk) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(blob), isImg = /^image\//.test(blob.type);
+      var dlg = document.createElement('dialog');
+      dlg.className = 'ui-modal file-sheet';
+      dlg.innerHTML = '<form method="dialog">' +
+        '<h2 style="margin-top:0">' + (isImg ? '견적서 이미지' : 'PDF 파일') + '</h2>' +
+        (isImg ? '<img src="' + url + '" alt="" class="file-sheet-img"><p class="small">그림을 <b>길게 누르면</b> [이미지 저장]이 나옵니다.</p>'
+               : '<p class="small">' + esc(name) + '</p>') +
+        '<div class="actions">' +
+        '<button class="btn" value="close">닫기</button>' +
+        (shareOk || canShareFile(file) ? '<button class="btn primary" value="share" type="button" id="fsShare">카톡 등으로 보내기·저장</button>' : '') +
+        (!isImg ? '<a class="btn primary" href="' + url + '" target="_blank" rel="noopener">PDF 열기</a>' : '') +
+        '</div></form>';
+      document.body.appendChild(dlg);
+      var sh = $('#fsShare', dlg);
+      if (sh) sh.addEventListener('click', function () {
+        navigator.share({ files: [file], title: name }).then(function () { dlg.close(); }, function () {});
+      });
+      dlg.addEventListener('close', function () { setTimeout(function () { URL.revokeObjectURL(url); }, 60000); dlg.remove(); resolve(false); });
+      dlg.showModal();
+    });
+  }
+
   /* 화면 안 대화상자 (브라우저 기본 alert/confirm/prompt 대신) */
   function modal(opts) {
     return new Promise(function (resolve) {
@@ -986,8 +1029,8 @@
       '<a class="btn" href="#quote-' + q.id + '">← 수정</a>' + docTabs() +
       '</div><div class="preview-bar">' +
       (S.isOnlineHost() ? '' : '<button class="btn" id="pPrint">인쇄</button>') +
-      '<button class="btn primary" id="pPdf">PDF 저장</button>' +
-      '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
+      '<button class="btn primary" id="pPdf">' + (isMobile ? 'PDF 보내기·저장' : 'PDF 저장') + '</button>' +
+      '<button class="btn primary" id="pImage">' + (isMobile ? '이미지 보내기·저장' : '이미지 저장 (카톡용)') + '</button>' +
       (window.ClipboardItem ? '<button class="btn" id="pCopy">이미지 복사</button>' : '') +
       (S.canShare && S.canShare() ? '<button class="btn primary" id="pShare">손님에게 보낼 링크</button>' : '') +
       (q.status === '작성' ? '<button class="btn" id="pSent">발송 완료로 표시</button>' : '<span class="badge st-' + q.status + '" style="align-self:center">' + q.status + '</span>') +
@@ -1029,14 +1072,14 @@
     var fileBase = '견적서_' + q.no + '_' + q.customerName.replace(/[\\/:*?"<>|]/g, '');
     $('#pPdf').addEventListener('click', function () {
       quoteImage(q, calc).then(function (canvas) {
-        return download(fileBase + '.pdf', canvasToPdf(canvas));
-      }).then(function (ok) { if (ok) toast('PDF를 저장했습니다'); });
+        return saveOrShare(fileBase + '.pdf', canvasToPdf(canvas));
+      }).then(function (ok) { if (ok) toast(isMobile ? '완료했습니다' : 'PDF를 저장했습니다'); });
     });
     $('#pImage').addEventListener('click', function () {
       quoteImage(q, calc).then(function (canvas) {
         return new Promise(function (res) { canvas.toBlob(res); });
-      }).then(function (b) { return download(fileBase + '.png', b); })
-        .then(function (ok) { if (ok) toast('이미지를 저장했습니다'); });
+      }).then(function (b) { return saveOrShare(fileBase + '.png', b); })
+        .then(function (ok) { if (ok) toast(isMobile ? '완료했습니다' : '이미지를 저장했습니다'); });
     });
     var cp = $('#pCopy');
     if (cp) cp.addEventListener('click', function () {
@@ -1414,8 +1457,8 @@
       '</div>' +
       '<div class="preview-bar">' +
       (S.isOnlineHost() ? '' : '<button class="btn" id="pPrint">인쇄</button>') +
-      '<button class="btn primary" id="pPdf">PDF 저장</button>' +
-      '<button class="btn primary" id="pImage">이미지 저장 (카톡용)</button>' +
+      '<button class="btn primary" id="pPdf">' + (isMobile ? 'PDF 보내기·저장' : 'PDF 저장') + '</button>' +
+      '<button class="btn primary" id="pImage">' + (isMobile ? '이미지 보내기·저장' : '이미지 저장 (카톡용)') + '</button>' +
       (window.ClipboardItem ? '<button class="btn" id="pCopy">이미지 복사</button>' : '') +
       '</div>' +
       (missing.length ? '<div class="card doc-warn">비어 있는 칸: ' + esc(missing.join(', ')) + ' — ' +
@@ -1443,13 +1486,13 @@
     var pr = $('#pPrint');
     if (pr) pr.addEventListener('click', function () { window.print(); });
     $('#pPdf').addEventListener('click', function () {
-      drawDoc(kind, q, calc).then(function (cv) { return download(fileBase + '.pdf', canvasToPdf(cv)); })
-        .then(function (ok) { if (ok) toast('PDF를 저장했습니다'); });
+      drawDoc(kind, q, calc).then(function (cv) { return saveOrShare(fileBase + '.pdf', canvasToPdf(cv)); })
+        .then(function (ok) { if (ok) toast(isMobile ? '완료했습니다' : 'PDF를 저장했습니다'); });
     });
     $('#pImage').addEventListener('click', function () {
       drawDoc(kind, q, calc).then(function (cv) { return new Promise(function (res) { cv.toBlob(res); }); })
-        .then(function (b) { return download(fileBase + '.png', b); })
-        .then(function (ok) { if (ok) toast('이미지를 저장했습니다'); });
+        .then(function (b) { return saveOrShare(fileBase + '.png', b); })
+        .then(function (ok) { if (ok) toast(isMobile ? '완료했습니다' : '이미지를 저장했습니다'); });
     });
     var cp = $('#pCopy');
     if (cp) cp.addEventListener('click', function () {

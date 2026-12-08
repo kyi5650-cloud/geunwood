@@ -401,3 +401,7 @@ dialog.ui-modal { max-width: 420px; width: calc(100% - 32px); }
 
 .jae-ex { margin: 8px 0 0; font-size: 13px; color: #4a3f33; }
 .jae-ex .jae-p { color: #b3412e; }
+
+/* 휴대폰: 견적서 이미지 띄우기 (길게 눌러 저장) */
+dialog.file-sheet { max-width: 560px; }
+.file-sheet-img { display: block; width: 100%; height: auto; max-height: 60vh; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; -webkit-touch-callout: default; }
