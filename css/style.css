@@ -203,7 +203,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .paper table.sup td, .paper table.sup th { border: 1px solid #555; padding: 4px 6px; font-size: 11px; }
 .paper table.sup th { background: #f2f2f2; width: 62px; font-weight: 600; }
 .paper .stamp-cell { position: relative; }
-.paper .stamp-img { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 18mm; height: 18mm; object-fit: contain; opacity: .9; pointer-events: none; }
+.paper .stamp-img { position: absolute; right: 2px; top: -10px; width: 46px; height: 46px; object-fit: contain; opacity: .9; }
 .paper .q-sum {
   border: 2px solid #111; padding: 9px 12px; font-size: 15px; font-weight: 700; margin: 10px 0 12px;
   display: flex; justify-content: space-between;

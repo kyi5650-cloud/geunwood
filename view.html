@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>견적서</title>
-  <link rel="stylesheet" href="css/style.css?v=20261208f">
+  <link rel="stylesheet" href="css/style.css?v=20261206d">
   <style>
     body { background: #f4f1ec; }
     .v-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 14px 10px; }
@@ -32,8 +32,6 @@
       });
     }
     function img(src, cls) { return /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(src || '') ? '<img class="' + cls + '" src="' + src + '" alt="">' : ''; }
-    /* 직인 실제 크기(mm): 8~40 사이 숫자만 사용 */
-    function stampMm(c) { return Math.min(40, Math.max(8, Number(c.stampMm) || 18)); }
     function fail(msg) { wrap.innerHTML = '<div class="v-msg">' + msg + '</div>'; }
 
     var m = location.search.match(/[?&]k=([A-Za-z0-9]{20,})/);
@@ -80,7 +78,7 @@
         '<div>' + (c.logo ? '<div style="text-align:right;margin-bottom:6px">' + img(c.logo, 'q-logo') + '</div>' : '') +
         '<table class="sup">' +
         '<tr><th>등록번호</th><td colspan="3">' + esc(c.bizNo) + '</td></tr>' +
-        '<tr><th>상호</th><td>' + esc(c.name) + '</td><th>대표</th><td class="stamp-cell">' + esc(c.ceo) + ' (인)' + img(c.stamp, 'stamp-img').replace('alt=""', 'alt="" style="width:' + stampMm(c) + 'mm;height:' + stampMm(c) + 'mm"') + '</td></tr>' +
+        '<tr><th>상호</th><td>' + esc(c.name) + '</td><th>대표</th><td class="stamp-cell">' + esc(c.ceo) + ' (인)' + img(c.stamp, 'stamp-img') + '</td></tr>' +
         '<tr><th>주소</th><td colspan="3">' + esc(c.address) + '</td></tr>' +
         '<tr><th>전화</th><td>' + esc(c.phone) + '</td><th>팩스</th><td>' + esc(c.fax) + '</td></tr>' +
         '</table></div></div>' +
