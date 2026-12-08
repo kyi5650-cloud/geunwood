@@ -2012,15 +2012,23 @@
       var bw = x1 - x0 + 1, bh = y1 - y0 + 1, m = Math.round(Math.max(bw, bh) * 0.04);
       var outW = bw + m * 2, outH = bh + m * 2;
       if (kind === 'stamp') outW = outH = Math.max(outW, outH);   /* 도장은 정사각형 */
-      var max = kind === 'stamp' ? 400 : 600, r = Math.min(max / outW, max / outH);
+      /* 도장 300px(18mm 인쇄에 충분), 로고 최대 400px.
+         설정 저장 한도(약 240KB) 때문에 파일이 크면 조금씩 줄여서 다시 만듦 */
+      var max = kind === 'stamp' ? 300 : 400, limit = kind === 'stamp' ? 80000 : 110000;
+      var r = Math.min(max / outW, max / outH), url;
       if (kind !== 'stamp') r = Math.min(1, r);
-      var out = document.createElement('canvas');
-      out.width = Math.round(outW * r); out.height = Math.round(outH * r);
-      var og = out.getContext('2d');
-      og.imageSmoothingQuality = 'high';
-      /* 가운데 정렬해서 붙이기 */
-      og.drawImage(cv, x0, y0, bw, bh, ((outW - bw) / 2) * r, ((outH - bh) / 2) * r, bw * r, bh * r);
-      return out.toDataURL('image/png');
+      for (var tries = 0; tries < 6; tries++) {
+        var out = document.createElement('canvas');
+        out.width = Math.max(1, Math.round(outW * r)); out.height = Math.max(1, Math.round(outH * r));
+        var og = out.getContext('2d');
+        og.imageSmoothingQuality = 'high';
+        /* 가운데 정렬해서 붙이기 */
+        og.drawImage(cv, x0, y0, bw, bh, ((outW - bw) / 2) * r, ((outH - bh) / 2) * r, bw * r, bh * r);
+        url = out.toDataURL('image/png');
+        if (url.length <= limit) break;
+        r *= 0.8;
+      }
+      return url;
     });
   }
 
