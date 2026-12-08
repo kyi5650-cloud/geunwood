@@ -950,7 +950,7 @@
       quote: { no: q.no, date: q.date, validUntil: q.validUntil || '', customerName: q.customerName, customerPerson: q.customerPerson || '',
         customerPhone: q.customerPhone || '', notes: q.notes || '', vatText: q.vatMode === 'none' ? '부가세 미적용' : '부가세 포함' },
       company: { name: s.companyName, ceo: s.ceo, bizNo: s.bizNo, address: s.address, phone: s.phone, fax: s.fax || '', bank: s.bank || '',
-        logo: /^data:image\//.test(s.logo || '') ? s.logo : '', stamp: /^data:image\//.test(s.stamp || '') ? s.stamp : '' },
+        logo: /^data:image\//.test(s.logo || '') ? s.logo : '', stamp: /^data:image\//.test(s.stamp || '') ? s.stamp : '', stampMm: stampMm() },
       rows: rows, extras: extras, hasDisc: q.items.some(function (it) { return C.num(it.discount) > 0; }),
       supply: C.fmt(calc.supply), vat: C.fmt(calc.vat), total: C.fmt(calc.total), totalKorean: C.toKoreanMoney(calc.total)
     };
@@ -1049,7 +1049,7 @@
       '<table class="sup">' +
       '<tr><th>등록번호</th><td colspan="3">' + esc(s.bizNo) + '</td></tr>' +
       '<tr><th>상호</th><td>' + esc(s.companyName) + '</td><th>대표</th><td class="stamp-cell">' + esc(s.ceo) + ' (인)' +
-      (s.stamp ? '<img class="stamp-img" src="' + s.stamp + '" alt="">' : '') + '</td></tr>' +
+      (s.stamp ? '<img class="stamp-img" src="' + s.stamp + '" alt="" style="width:' + stampMm() + 'mm;height:' + stampMm() + 'mm">' : '') + '</td></tr>' +
       '<tr><th>주소</th><td colspan="3">' + esc(s.address) + '</td></tr>' +
       '<tr><th>전화</th><td>' + esc(s.phone) + '</td><th>팩스</th><td>' + esc(s.fax) + '</td></tr>' +
       '</table></div></div>' +
@@ -1155,7 +1155,8 @@
       var sx = 500;
       g.font = 'bold 15px ' + font;
       g.fillText(s.companyName + '   대표 ' + s.ceo, sx, 108);
-      if (stamp) g.drawImage(stamp, W - pad - 52, 82, 52, 52);
+      /* 이미지 폭 900px = A4 210mm 기준으로 실제 도장 크기 계산, 대표자 이름 줄 가운데에 찍음 */
+      if (stamp) { var sz = stampMm() * W / 210; g.globalAlpha = 0.9; g.drawImage(stamp, W - pad - sz, 103 - sz / 2, sz, sz); g.globalAlpha = 1; }
       g.font = '13px ' + font;
       g.fillText('사업자 ' + s.bizNo, sx, 134);
       g.fillText(fit(g, s.address, W - pad - sx), sx, 156);
@@ -1304,7 +1305,8 @@
     dCell(g, ix + L, y + rh, v1, rh, p.name, Object.assign({}, vo, { bold: true }));
     dCell(g, ix + L + v1, y + rh, L2, rh, '성명', lo);
     dCell(g, ix + L + v1 + L2, y + rh, v2, rh, (p.ceo || '') + '  (인)', vo);
-    if (stamp) g.drawImage(stamp, ix + iw - 44, y + rh - 3, 42, 42);
+    /* 문서 폭 1000px = A4 210mm 기준 실제 도장 크기, (인) 글자 위에 찍음 */
+    if (stamp) { var sz = stampMm() * 1000 / 210; g.globalAlpha = 0.9; g.drawImage(stamp, ix + iw - 22 - sz / 2, y + rh * 1.5 - sz / 2, sz, sz); g.globalAlpha = 1; }
     dCell(g, ix, y + rh * 2, L, rh, '사업장\n주소', Object.assign({}, lo, { size: 11 }));
     dCell(g, ix + L, y + rh * 2, iw - L, rh, p.address, Object.assign({}, vo, { size: 12 }));
     dCell(g, ix, y + rh * 3, L, rh, '업태', lo);
@@ -1926,6 +1928,70 @@
     });
   }
 
+  /* 직인 실제 크기(mm) — 설정값이 없으면 18mm */
+  function stampMm() { return C.num(D.settings.stampMm) || 18; }
+
+  /* 사진 자동 편집: 배경을 투명하게 지우고, 그림 부분만 잘라냄
+     kind = 'stamp' → 빨간 도장만 남김 (정사각형으로 맞춤)
+     kind = 'logo'  → 바탕색(모서리 색)과 다른 부분만 남김 */
+  function cleanImage(dataUrl, kind) {
+    return loadImg(dataUrl).then(function (img) {
+      if (!img) return '';
+      /* 너무 큰 사진은 먼저 1600px 이하로 줄여서 처리 속도 확보 */
+      var r0 = Math.min(1, 1600 / Math.max(img.width, img.height));
+      var w = Math.max(1, Math.round(img.width * r0)), h = Math.max(1, Math.round(img.height * r0));
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      var g = cv.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+      var id = g.getImageData(0, 0, w, h), p = id.data, i, x, y;
+
+      /* 로고용 바탕색 = 네 모서리 색의 평균 */
+      var bg = [0, 0, 0];
+      if (kind !== 'stamp') {
+        [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].forEach(function (c) {
+          var k = (c[1] * w + c[0]) * 4; bg[0] += p[k] / 4; bg[1] += p[k + 1] / 4; bg[2] += p[k + 2] / 4;
+        });
+      }
+      var xs = [], ys = [];
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        i = (y * w + x) * 4;
+        var R = p[i], G = p[i + 1], B = p[i + 2], a;
+        if (kind === 'stamp') {
+          /* 빨간 정도 = 빨강 - (초록·파랑 중 큰 값). 클수록 도장 잉크 */
+          var red = R - Math.max(G, B);
+          a = Math.max(0, Math.min(1, (red - 35) / 70));
+          /* 도장색은 선명한 인주색으로 통일 */
+          p[i] = 210; p[i + 1] = 20; p[i + 2] = 30;
+        } else {
+          /* 바탕색과의 차이가 클수록 그림 부분 */
+          var d = Math.sqrt((R - bg[0]) * (R - bg[0]) + (G - bg[1]) * (G - bg[1]) + (B - bg[2]) * (B - bg[2]));
+          a = Math.max(0, Math.min(1, (d - 18) / 60));
+        }
+        a = a * (p[i + 3] / 255);
+        p[i + 3] = Math.round(a * 255);
+        if (a > 0.35) { xs.push(x); ys.push(y); }
+      }
+      if (xs.length < 20) return kind === 'stamp' ? '' : dataUrl;   /* 그림을 못 찾으면 원본 그대로 */
+      g.putImageData(id, 0, 0);
+
+      /* 잘라낼 범위: 튀는 점은 빼고 (양 끝 0.5% 제외) */
+      xs.sort(function (a, b) { return a - b; }); ys.sort(function (a, b) { return a - b; });
+      var cut = Math.floor(xs.length * 0.005);
+      var x0 = xs[cut], x1 = xs[xs.length - 1 - cut], y0 = ys[cut], y1 = ys[ys.length - 1 - cut];
+      var bw = x1 - x0 + 1, bh = y1 - y0 + 1, m = Math.round(Math.max(bw, bh) * 0.04);
+      var outW = bw + m * 2, outH = bh + m * 2;
+      if (kind === 'stamp') outW = outH = Math.max(outW, outH);   /* 도장은 정사각형 */
+      var max = kind === 'stamp' ? 400 : 600, r = Math.min(max / outW, max / outH);
+      if (kind !== 'stamp') r = Math.min(1, r);
+      var out = document.createElement('canvas');
+      out.width = Math.round(outW * r); out.height = Math.round(outH * r);
+      var og = out.getContext('2d');
+      og.imageSmoothingQuality = 'high';
+      /* 가운데 정렬해서 붙이기 */
+      og.drawImage(cv, x0, y0, bw, bh, ((outW - bw) / 2) * r, ((outH - bh) / 2) * r, bw * r, bh * r);
+      return out.toDataURL('image/png');
+    });
+  }
+
   function renderSettings() {
     var s = D.settings;
     var locked = s.adminPin && !isAdmin();
@@ -1947,7 +2013,9 @@
       '<div class="row" style="margin-top:10px"><label class="f grow">입금계좌<input name="bank" value="' + v(s.bank) + '"></label></div>' +
       '<div class="row" style="margin-top:14px">' +
       imgField('logo', '로고', s.logo) + imgField('stamp', '직인(도장)', s.stamp) +
-      '</div></div>' +
+      '<label class="f" style="align-self:flex-start">도장 크기 (지름 mm)<input name="stampMm" type="number" min="8" max="40" step="1" value="' + (C.num(s.stampMm) || 18) + '" style="width:90px"></label>' +
+      '</div>' +
+      '<p class="small muted" style="margin:8px 0 0">사진을 올리면 배경이 자동으로 지워집니다. 도장은 인쇄할 때 위 크기(실제 도장 크기)로 찍힙니다.</p></div>' +
       '<div class="card"><h2 style="margin-top:0">계산 규칙</h2>' +
       '<div class="jae-box"><b>단가 계산 규칙</b>' +
       '<div class="jae-rule"><span>재적 = 길이(m) × 폭(m) × 두께(m) × 300 × 수량</span><span>공급가액 = 재적 × 단가(재당)</span><span>부가세 = 공급가액 × 10%</span></div>' +
@@ -2013,7 +2081,9 @@
       inp.addEventListener('change', function () {
         var f = inp.files[0];
         if (!f) return;
-        readFile(f, true).then(function (d) { return resizeImage(d, 300); }).then(function (d) {
+        /* 올린 사진은 배경을 자동으로 지우고 그림 부분만 잘라 저장 */
+        readFile(f, true).then(function (d) { return cleanImage(d, k); }).then(function (d) {
+          if (!d) { toast('도장(빨간색)을 찾지 못했습니다. 도장이 잘 보이는 사진으로 올려 주세요'); return; }
           pending[k] = d; $('#prev_' + k).innerHTML = '<img src="' + d + '" style="max-height:60px;max-width:160px">';
         });
       });
@@ -2079,6 +2149,7 @@
       s.validDays = Number(f.validDays.value) || 7;
       grades.forEach(function (g) { s.grades[g] = C.num(f['grade_' + g].value); });
       s.logo = pending.logo; s.stamp = pending.stamp;
+      s.stampMm = Math.min(40, Math.max(8, C.num(f.stampMm.value) || 18));   /* 도장 크기 8~40mm */
       if (S.save()) { toast('설정을 저장했습니다'); $('#brandName').textContent = s.companyName || '근우드'; }
     });
     if ($('#installApp')) $('#installApp').addEventListener('click', installApp);
