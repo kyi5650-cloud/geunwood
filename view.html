@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>견적서</title>
-  <link rel="stylesheet" href="css/style.css?v=20261208g">
+  <link rel="stylesheet" href="css/style.css?v=20261209a">
   <style>
     body { background: #f4f1ec; }
     .v-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 14px 10px; }
@@ -90,7 +90,7 @@
         '<tr><td colspan="' + (cols - 1) + '" class="num">합계</td><td class="num">' + esc(d.total) + '</td></tr>' +
         '</tfoot></table>' +
         (c.bank ? '<p style="margin-top:12px"><b>입금계좌</b> ' + esc(c.bank) + '</p>' : '') +
-        (q.notes ? '<div class="q-notes">' + esc(q.notes) + '</div>' : '') +
+        '<table class="q-notes-box"><tr><th>비고</th><td>' + esc(q.notes || '') + '</td></tr></table>' +
         '</div>';
       document.getElementById('bar').hidden = false;
       var tel = String(c.phone || '').replace(/[^0-9+]/g, '');

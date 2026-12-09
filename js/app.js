@@ -1062,7 +1062,8 @@
       '<tr><td colspan="' + (cols - 1) + '" class="num">합계</td><td class="num">' + C.fmt(calc.total) + '</td></tr>' +
       '</tfoot></table>' +
       (s.bank ? '<p style="margin-top:12px"><b>입금계좌</b> ' + esc(s.bank) + '</p>' : '') +
-      (q.notes ? '<div class="q-notes">' + esc(q.notes) + '</div>' : '') +
+      /* 비고 칸: 내용이 없어도 항상 표시, 높이 4cm */
+      '<table class="q-notes-box"><tr><th>비고</th><td>' + esc(q.notes || '') + '</td></tr></table>' +
       '</div>';
 
     fitPaper();
@@ -1129,7 +1130,8 @@
       var extras = [['운송비', q.delivery], ['재단비', q.cutting], [q.etcLabel || '기타', q.etcAmount]].filter(function (e) { return C.num(e[1]); });
       var nRows = q.items.length + extras.length;
       var noteLines = (q.notes || '').split('\n');
-      var H = 330 + (nRows + 1) * rowH + 3 * rowH + 40 + noteLines.length * 20 + 50;
+      var boxH = Math.max(Math.round(40 * W / 210), 16 + noteLines.length * 20);   /* 비고 칸 높이 4cm */
+      var H = 330 + (nRows + 1) * rowH + 3 * rowH + 40 + boxH + 80;
       var scale = 2;
       var cv = document.createElement('canvas');
       cv.width = W * scale; cv.height = H * scale;
@@ -1213,7 +1215,16 @@
       y += 16;
       g.textAlign = 'left'; g.font = '13px ' + font;
       if (s.bank) { g.font = 'bold 13px ' + font; g.fillText('입금계좌  ' + s.bank, pad, y); y += 26; g.font = '13px ' + font; }
-      noteLines.forEach(function (l) { g.fillText(fit(g, l, W - pad * 2), pad, y); y += 20; });
+      /* 비고 칸: 왼쪽 '비고' 제목칸 + 오른쪽 내용칸, 높이 4cm */
+      var labW = 60, by = y - 6;
+      g.fillStyle = '#f2f2f2'; g.fillRect(pad, by, labW, boxH); g.fillStyle = '#111';
+      g.strokeStyle = '#555'; g.lineWidth = 1;
+      g.strokeRect(pad, by, W - pad * 2, boxH); g.beginPath(); g.moveTo(pad + labW, by); g.lineTo(pad + labW, by + boxH); g.stroke();
+      g.font = 'bold 13px ' + font; g.textAlign = 'center'; g.fillText('비고', pad + labW / 2, by + boxH / 2);
+      g.textAlign = 'left'; g.font = '13px ' + font;
+      var ny = by + 18;
+      noteLines.forEach(function (l) { if (l) g.fillText(fit(g, l, W - pad * 2 - labW - 20), pad + labW + 10, ny); ny += 20; });
+      y = by + boxH;
       /* 아래 남는 여백 잘라내기 */
       var finalH = Math.min(H, Math.ceil(y + 24));
       var out = document.createElement('canvas');

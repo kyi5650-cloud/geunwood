@@ -214,6 +214,11 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .paper table.lines td.num { text-align: right; white-space: nowrap; }
 .paper table.lines tfoot td { font-weight: 700; }
 .paper .q-notes { margin-top: 12px; white-space: pre-wrap; line-height: 1.6; }
+/* 비고 칸: 높이 4cm, 테두리 표 모양 */
+.paper table.q-notes-box { width: 100%; height: 40mm; margin-top: 10px; border-collapse: collapse; page-break-inside: avoid; }
+.paper table.q-notes-box th, .paper table.q-notes-box td { border: 1px solid #555; }
+.paper table.q-notes-box th { width: 16mm; background: #f2f2f2; font-weight: 600; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.paper table.q-notes-box td { vertical-align: top; padding: 6px 8px; white-space: pre-wrap; line-height: 1.6; }
 /* 로고 워터마크: 견적서 좌측 상단, 가로 3cm × 세로 2cm, 흐리게 */
 .paper { position: relative; }
 .paper .q-logo { position: absolute; left: 14mm; top: 10mm; width: 30mm; height: 20mm; object-fit: contain; opacity: .25; pointer-events: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
